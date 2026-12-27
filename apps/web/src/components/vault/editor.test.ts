@@ -1,5 +1,10 @@
-import { beforeEach, expect, test, vi } from 'vitest';
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import {
+	enableAutoUnmount,
+	flushPromises,
+	mount,
+	type VueWrapper,
+} from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { createI18n } from 'vue-i18n';
 import type { ItemJs } from '@wirevault/core-wasm';
@@ -65,6 +70,11 @@ import {
 } from '@wirevault/client/stores/items';
 import { useSessionStore } from '@wirevault/client/stores/session';
 import { useHealthStore } from '@wirevault/client/stores/health';
+
+// A mounted editor left behind keeps zag's observers on the document: they
+// fire when the environment is torn down (`document is not defined`), and its
+// parts show up in the next test's `document` queries.
+enableAutoUnmount(afterEach);
 
 const field = (id: string, type: string, value: unknown = '', extra = {}) => ({
 	id,
@@ -306,7 +316,6 @@ test('adding a custom field of each type and removing it again', async () => {
 	await click(w, 'save');
 	const sealed = crypto.sealItem.mock.calls[0][3] as ItemJs;
 	expect(sealed.sections[0].fields).toHaveLength(before);
-	w.unmount();
 });
 
 test('adds an extra URL field and a section, both with UUIDv7 ids', async () => {
@@ -1166,7 +1175,6 @@ test('a boolean field is a switch named by its label', async () => {
 	expect([...input.labels!].map((l) => l.textContent.trim())).toEqual([
 		'Active',
 	]);
-	w.unmount();
 });
 
 test('select options are normalised when the field is left, not per keystroke', async () => {
