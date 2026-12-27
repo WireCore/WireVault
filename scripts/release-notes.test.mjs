@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { releaseNotes } from './release-notes.mjs';
@@ -48,9 +49,18 @@ test('missing section gives undefined', () => {
 });
 
 test('cli: real changelog works, missing section exits 1', () => {
-	const ok = spawnSync('node', [script, '0.1.0'], { encoding: 'utf8' });
+	// The newest released section of the real CHANGELOG.md, whatever it is.
+	const real = readFileSync(
+		new URL('../CHANGELOG.md', import.meta.url),
+		'utf8'
+	);
+	const version = /^## \[(\d[^\]]*)\]/m.exec(real)[1];
+	const ok = spawnSync('node', [script, version], { encoding: 'utf8' });
 	assert.equal(ok.status, 0);
-	assert.match(ok.stdout, /First release/);
+	assert.match(
+		ok.stdout,
+		new RegExp(`wirevault:${version.replace(/\./g, '\\.')}`)
+	);
 	const missing = spawnSync('node', [script, '9.9.9'], { encoding: 'utf8' });
 	assert.equal(missing.status, 1);
 	const none = spawnSync('node', [script], { encoding: 'utf8' });

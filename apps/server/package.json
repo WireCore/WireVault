@@ -1,6 +1,6 @@
 {
 	"name": "@wirevault/server",
-	"version": "0.1.0",
+	"version": "0.1.0-rc.1",
 	"private": true,
 	"description": "Server of the WireVault password manager. Never sees plaintext.",
 	"main": "dist/server.js",

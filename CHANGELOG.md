@@ -6,8 +6,26 @@ All notable changes to WireVault are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0-rc.1] - 2026-12-27
+
+First public release: the server with the web app, the browser extension, the
+desktop app, the CLI and the mobile app for Android (not yet in the stores).
+
 ### Added
 
+- Accounts and keys: registration, master password, recovery codes, unlock, and the
+  key schema with `UserKeyWrap` (crypto core in Rust, used natively and as WASM in
+  the browser).
+- Vault: private vault, items with field types and custom fields (login, note, card,
+  identity, SSH key, API credential), folders, tags, search, trash, version history,
+  password generator, and sync with client IDs, revisions and tombstones.
+- Two-factor sign-in: TOTP, backup codes and passkeys.
+- Vault health: leaked (leak check through a range-API proxy), weak and reused
+  passwords.
+- Import and export: Bitwarden and CSV import, encrypted export, SSH export.
+- Self-hosting: Docker image, `docker-compose.prod.yml` (with an optional
+  `docker-compose.direct.yml`), release workflow, and self-hosting and releasing
+  documentation.
 - Organisations: members with the roles owner, admin and member, invitations (by
   mail or link, also as registration under `REGISTRATION=invite`), membership
   keys and an organisation key with fingerprints to compare, organisation vaults
@@ -278,23 +296,3 @@ All notable changes to WireVault are documented here. The format follows
   app's QR code for the mobile app uses `PUBLIC_URL`; the release workflow
   creates a draft first, needs one approval and tags the image only when it
   publishes, with `SHA256SUMS` of the CLI binaries.
-
-## [0.1.0] - 2026-12-09
-
-First release: web client and server.
-
-### Added
-
-- Accounts and keys: registration, master password, recovery codes, unlock, and the
-  key schema with `UserKeyWrap` (crypto core in Rust, used natively and as WASM in
-  the browser).
-- Vault: private vault, items with field types and custom fields (login, note, card,
-  identity, SSH key, API credential), folders, tags, search, trash, version history,
-  password generator, and sync with client IDs, revisions and tombstones.
-- Two-factor sign-in: TOTP, backup codes and passkeys.
-- Vault health: leaked (leak check through a range-API proxy), weak and reused
-  passwords.
-- Import and export: Bitwarden and CSV import, encrypted export, SSH export.
-- Self-hosting: Docker image, `docker-compose.prod.yml` (with an optional
-  `docker-compose.direct.yml`), release workflow, and self-hosting and releasing
-  documentation.
