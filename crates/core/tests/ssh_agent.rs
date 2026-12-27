@@ -2,7 +2,8 @@
 //! `node scripts/vectors/ssh-agent.mjs` (OpenSSH 9.2p1). Ed25519 and RSA blobs are the answers of
 //! OpenSSH's own ssh-agent. ECDSA and DSA (random nonce in OpenSSH) are our RFC 6979 output, pasted
 //! by hand from a failing `known_answers` run. Every signature is checked by ssh-key and by
-//! `ssh-keygen -Y check-novalidate` (skipped without ssh-keygen, a failure when `CI` is set).
+//! `ssh-keygen -Y check-novalidate` (skipped without ssh-keygen, a failure when `CI` is set;
+//! algorithms the local OpenSSH lacks, DSA since OpenSSH 10, are skipped and named).
 
 use std::fs;
 use std::io::Write;
@@ -123,6 +124,14 @@ fn signatures_pass_ssh_keygen_check_novalidate() {
         eprintln!("skipping ssh-keygen checks: not installed");
         return;
     }
+    // The signature algorithms of the same OpenSSH build; without `ssh`, every case is checked.
+    let supported = Command::new("ssh")
+        .args(["-Q", "sig"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let mut skipped = Vec::new();
     let v = vectors();
     let message = v["message"].as_str().unwrap();
     let dir = std::env::temp_dir().join(format!("wv-agent-{}", std::process::id()));
@@ -130,6 +139,14 @@ fn signatures_pass_ssh_keygen_check_novalidate() {
     for c in v["cases"].as_array().unwrap() {
         // sshsig only takes the SHA-2 RSA signatures; ssh-rsa is covered by the agent's answer.
         if c["alg"] == "ssh-rsa" {
+            continue;
+        }
+        let alg = c["alg"].as_str().unwrap();
+        if supported
+            .as_ref()
+            .is_some_and(|s| !s.lines().any(|l| l == alg))
+        {
+            skipped.push(alg);
             continue;
         }
         let key = c["key"].as_str().unwrap();
@@ -172,6 +189,9 @@ fn signatures_pass_ssh_keygen_check_novalidate() {
         );
     }
     fs::remove_dir_all(&dir).unwrap();
+    if !skipped.is_empty() {
+        eprintln!("skipped ssh-keygen checks, not supported by the local OpenSSH: {skipped:?}");
+    }
 }
 
 #[test]
