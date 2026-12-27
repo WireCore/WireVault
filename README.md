@@ -17,6 +17,7 @@
     <a href="#development">Development</a> ·
     <a href="docs/self-hosting.md">Self-hosting</a> ·
     <a href="CHANGELOG.md">Changelog</a> ·
+    <a href="CONTRIBUTING.md">Contributing</a> ·
     <a href="SECURITY.md">Security</a>
 </p>
 
@@ -374,8 +375,8 @@ and German; the language follows the browser or system. The texts live in
 
 ## Contributing
 
-Contributions are welcome. Please report security issues privately as described in
-[SECURITY.md](SECURITY.md), not in a public issue.
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Please report security issues
+privately as described in [SECURITY.md](SECURITY.md), not in a public issue.
 
 ## License
 
