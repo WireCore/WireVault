@@ -220,6 +220,8 @@ All notable changes to WireVault are documented here. The format follows
 - Releases also attach the CLI binaries; CI checks the CLI on Windows and
   that its TLS stack has no OpenSSL. Ship the desktop app and the CLI
   together: the CLI's desktop mode needs the app of the same release.
+- Releases use one GitHub environment, `release`, without an approval; its tag
+  rule limits the secrets to release tags.
 - The mobile app opens a large vault faster: it sends the core requests of
   one turn as one `batch` request over the native bridge (about 46
   crossings instead of 20 000 when unlocking 10 000 items), and

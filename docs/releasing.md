@@ -13,24 +13,16 @@ repository is private.
    placeholder).
 4. **Docker Hub**: create the organization `wirecore` and the repository
    `wirevault`, then create an access token that can push to it.
-5. **Environment `release`** (Settings, Environments): add a protection rule
-   (required reviewer) and the secrets `DOCKERHUB_USERNAME` and
-   `DOCKERHUB_TOKEN`. The `image` job uses this environment. GitHub Container
-   Registry needs no extra secret (`GITHUB_TOKEN`).
-   The `desktop` jobs use it too: add the update key pair as described under
-   [Key pair (once)](#key-pair-once) (secrets `TAURI_SIGNING_PRIVATE_KEY`,
-   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, variable `TAURI_UPDATER_PUBKEY`).
-   A release waits for the reviewer once: the image and the three desktop
-   builds start together after the draft release and wait for the
-   environment at the same time, so one review approves all four (not
-   tested).
-6. **Environment `registry`**: no required reviewer, deployment tags
-   restricted to the release tags (rule `[0-9]*`; the tags have no `v`), and
-   the same secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Only the
-   `publish` job uses it, to tag the image at the end; without a reviewer it
-   adds no second approval, and the tag rule keeps branches from using its
-   secrets.
-7. Dependabot opens weekly pull requests for npm, cargo, docker and GitHub
+5. **Environment `release`** (Settings, Environments): no required reviewer,
+   deployment tags restricted to the release tags (rule `[0-9]*`; the tags
+   have no `v`), and the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`.
+   The `image` and `publish` jobs use it (GitHub Container Registry needs no
+   extra secret, `GITHUB_TOKEN`). The `desktop` jobs use it too: add the
+   update key pair as described under [Key pair (once)](#key-pair-once)
+   (secrets `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`,
+   variable `TAURI_UPDATER_PUBKEY`). There is no approval: the tag rule keeps
+   branches from using the secrets.
+6. Dependabot opens weekly pull requests for npm, cargo, docker and GitHub
    Actions even while the repository is private; their CI runs are skipped
    then, so check them after the repository is public.
 
@@ -72,9 +64,8 @@ jobs run in parallel:
   the installers and `latest.json` to the draft;
 - `cli` attaches the CLI binaries to the draft.
 
-`image` and `desktop` wait for the approval of the `release` environment;
-one review starts both. When all three passed, the `publish` job
-(environment `registry`, no reviewer) attaches `SHA256SUMS` of the CLI
+`image`, `desktop` and `publish` run in the `release` environment, which
+asks for no approval. When all three passed, the `publish` job attaches `SHA256SUMS` of the CLI
 binaries, checks `latest.json` (`scripts/updater.mjs check`), tags the
 image's digest on both registries (`docker buildx imagetools create`) and
 then publishes the release. Nothing carries a version before that: if any
@@ -350,7 +341,7 @@ Generate it in the desktop container; the CLI asks for a password (use a
 strong one, it is a secret too). `secrets/` is ignored by git:
 
 ```bash
-docker compose --profile desktop run --rm wirevault_desktop sh -c 'cd /workspace/apps/desktop && npx tauri signer generate -w /workspace/secrets/wirevault-updater.key'
+docker compose --profile desktop run --rm --no-deps wirevault_desktop sh -c 'cd /workspace/apps/desktop && npx tauri signer generate -w /workspace/secrets/wirevault-updater.key'
 ```
 
 This writes `secrets/wirevault-updater.key` (private) and
@@ -446,10 +437,7 @@ file name fits the installer (`.deb` for `-deb`, and so on), and every
 signature must carry the key id of `TAURI_UPDATER_PUBKEY` (minisign's 8-byte
 id after `Ed`/`ED`). A signing secret from another key pair than the public
 key would otherwise ship an app that can never update; nothing else notices
-it, not even the rc dry run. `publish` runs in the environment `registry`,
-which lacks the variables of `release`, so the `desktop` job hands it the
-public key as its output `pubkey` (it is not secret). Only then is the draft
-published.
+it, not even the rc dry run. Only then is the draft published.
 
 `version` has no `v`. `releases/latest/download/` points to the newest release
 that is not a pre-release, so a release candidate is never offered as an
@@ -494,12 +482,10 @@ release. The sections below hold the details.
 - [ ] [One-time setup](#one-time-setup) done: the repository is public,
       Private Vulnerability Reporting is on, `SECURITY.md` has its contact
       address, Docker Hub has `wirecore/wirevault` and
-      `wirecore/wirevault-cli`, the environment `release` has its reviewer
-      and secrets.
-- [ ] The environment `registry` exists: no required reviewer, deployment
-      tags restricted to the release tags (rule `[0-9]*`), and the same
-      registry secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (GHCR
-      uses `GITHUB_TOKEN`). `publish` tags the image with them.
+      `wirecore/wirevault-cli`, the environment `release` exists: no required
+      reviewer, deployment tags restricted to the release tags (rule
+      `[0-9]*`), and the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`
+      (GHCR uses `GITHUB_TOKEN`).
 - [ ] The update key pair exists ([Key pair (once)](#key-pair-once)): the
       secrets `TAURI_SIGNING_PRIVATE_KEY` and
       `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and the variable
@@ -530,10 +516,9 @@ release. The sections below hold the details.
       container has no MinGW). The Windows CI's clippy covers it; to check
       before the tag, run `cargo check -p wirevault-cli` in the Windows
       checkout.
-- [ ] The release flow: one review starts `image` and the three desktop
-      builds together; while the draft waits, neither registry shows a tag
-      for the version; `publish` runs without a review (environment
-      `registry`), attaches `SHA256SUMS`, sets the tags and publishes only
+- [ ] The release flow: `image` and the three desktop builds start
+      together without an approval; while the draft waits, neither registry
+      shows a tag for the version; `publish` attaches `SHA256SUMS`, sets the tags and publishes only
       after all jobs passed. The attestation and the SBOM are still attached
       to the tagged image (`docker buildx imagetools inspect`).
 - [ ] Docker Hub retention: check whether Docker Hub keeps the untagged

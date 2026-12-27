@@ -3,11 +3,10 @@
 # Nothing publishes unless: the repository is public, the tag matches the regex, the tag equals the
 # version in the source, CI is green, and the `release` environment (with its secrets) allows it.
 # The GitHub release is a draft first. Then the image, the desktop builds and the CLI binaries run in
-# parallel; the image and the desktop builds wait for the `release` environment together, so one
-# approval starts all of them. The image is pushed by digest only, untagged. Nothing is public before
+# parallel in the `release` environment (no approval; its tag rule limits the secrets to release
+# tags). The image is pushed by digest only, untagged. Nothing is public before
 # `publish`, which runs once image, desktop and cli passed: it attaches SHA256SUMS of the CLI
-# binaries, checks latest.json, tags the image (environment `registry`, no reviewer) and then
-# publishes the draft.
+# binaries, checks latest.json, tags the image (also in `release`) and then publishes the draft.
 # Every job is skipped while the repository is private.
 name: Release
 
@@ -66,8 +65,8 @@ jobs:
             contents: read
         uses: ./.github/workflows/ci.yml
 
-    # The draft comes first, so that nothing below has to wait for another
-    # job's approval: image, desktop and cli start at the same time.
+    # The draft comes first, so that image, desktop and cli start at the same
+    # time.
     release:
         needs: [verify, checks]
         if: ${{ !github.event.repository.private }}
@@ -157,11 +156,6 @@ jobs:
         environment: release
         permissions:
             contents: write
-        # The public update key for `publish`, whose environment `registry`
-        # lacks the variables of `release`. Not a secret; every matrix job
-        # sets the same.
-        outputs:
-            pubkey: ${{ vars.TAURI_UPDATER_PUBKEY }}
         strategy:
             fail-fast: false
             matrix:
@@ -287,13 +281,12 @@ jobs:
     # CLI binaries, checks that latest.json names every installer, each signed
     # for this version and for its own file type by the key pair whose public
     # key the app was built with, then tags the image and only then publishes
-    # the draft. The environment `registry` holds the registry secrets and
-    # has no reviewer, so this asks for no second approval.
+    # the draft.
     publish:
         needs: [verify, release, image, desktop, cli]
         if: ${{ !github.event.repository.private }}
         runs-on: ubuntu-latest
-        environment: registry
+        environment: release
         permissions:
             contents: write
             packages: write
@@ -317,7 +310,7 @@ jobs:
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   VERSION: ${{ needs.verify.outputs.version }}
-                  TAURI_UPDATER_PUBKEY: ${{ needs.desktop.outputs.pubkey }}
+                  TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
               run: |
                   gh release download "$VERSION" --pattern latest.json --dir "$RUNNER_TEMP"
                   node scripts/updater.mjs check "$RUNNER_TEMP/latest.json" "$VERSION"
