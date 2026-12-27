@@ -1,6 +1,6 @@
 # The repository is private for now and no jobs may run there. Every job is skipped
 # while it is private and runs by itself once it is public.
-# shortcut: only the desktop jobs have a path filter (`changes`); the others run on every change, filter them too if CI time grows.
+# Jobs for an area (rust, server, web, extension, desktop, mobile, image) run only when a change can affect it, see scripts/ci-changes.mjs.
 name: CI
 
 on:
@@ -19,30 +19,28 @@ concurrency:
     cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
-    # Whether the desktop jobs run: only when something the app is built from
-    # changed. Always for a release (a tag) and when the base is unknown.
+    # Which areas a change touches (scripts/ci-changes.mjs). Everything for a
+    # release (a tag) and when the base is unknown.
     changes:
         if: ${{ !github.event.repository.private }}
         runs-on: ubuntu-latest
         outputs:
+            rust: ${{ steps.filter.outputs.rust }}
+            server: ${{ steps.filter.outputs.server }}
+            web: ${{ steps.filter.outputs.web }}
+            extension: ${{ steps.filter.outputs.extension }}
             desktop: ${{ steps.filter.outputs.desktop }}
+            mobile: ${{ steps.filter.outputs.mobile }}
+            image: ${{ steps.filter.outputs.image }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   fetch-depth: 0
+            # Built-ins only, the runner's own node is enough.
             - id: filter
               env:
                   BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-              run: |
-                  paths='^(apps/(desktop|web)/|packages/|crates/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|package(-lock)?\.json$|scripts/desktop-tls-check\.sh$|\.github/workflows/)'
-                  if [ "$GITHUB_REF_TYPE" = tag ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-                    desktop=true
-                  elif git diff --name-only "$BASE" HEAD | grep -Eq "$paths"; then
-                    desktop=true
-                  else
-                    desktop=false
-                  fi
-                  echo "desktop=$desktop" | tee -a "$GITHUB_OUTPUT"
+              run: node scripts/ci-changes.mjs
 
     version:
         if: ${{ !github.event.repository.private }}
@@ -70,7 +68,8 @@ jobs:
             - run: npm run format:check
 
     server:
-        if: ${{ !github.event.repository.private }}
+        if: ${{ !github.event.repository.private && needs.changes.outputs.server == 'true' }}
+        needs: [changes]
         runs-on: ubuntu-latest
         services:
             mariadb:
@@ -108,11 +107,11 @@ jobs:
             - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version: 26
-                  cache: npm
             - run: npm audit --omit=dev --audit-level=high
 
     rust:
-        if: ${{ !github.event.repository.private }}
+        if: ${{ !github.event.repository.private && needs.changes.outputs.rust == 'true' }}
+        needs: [changes]
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -133,7 +132,8 @@ jobs:
             - run: cargo audit
 
     wasm:
-        if: ${{ !github.event.repository.private }}
+        if: ${{ !github.event.repository.private && (needs.changes.outputs.web == 'true' || needs.changes.outputs.extension == 'true' || needs.changes.outputs.desktop == 'true' || needs.changes.outputs.mobile == 'true') }}
+        needs: [changes]
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -167,8 +167,8 @@ jobs:
 
     # Typecheck and unit tests only, no expo export or Gradle build.
     mobile:
-        if: ${{ !github.event.repository.private }}
-        needs: wasm
+        if: ${{ !github.event.repository.private && needs.changes.outputs.mobile == 'true' }}
+        needs: [changes, wasm]
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -187,8 +187,8 @@ jobs:
 
     # Builds what the E2E jobs run, once for all of them.
     e2e-build:
-        if: ${{ !github.event.repository.private }}
-        needs: wasm
+        if: ${{ !github.event.repository.private && (needs.changes.outputs.web == 'true' || needs.changes.outputs.extension == 'true') }}
+        needs: [changes, wasm]
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -228,8 +228,8 @@ jobs:
     # The web E2E in four shards, each on its own database. Shards split by
     # file, and every run empties the database (e2e/suiteServer.ts).
     e2e-web:
-        if: ${{ !github.event.repository.private }}
-        needs: [wasm, e2e-build]
+        if: ${{ !github.event.repository.private && needs.changes.outputs.web == 'true' }}
+        needs: [changes, wasm, e2e-build]
         runs-on: ubuntu-latest
         strategy:
             fail-fast: false
@@ -298,8 +298,8 @@ jobs:
     # The extension E2E, in the normal and the WireCloud mode. Chromium only:
     # Firefox and Edge are tested by hand, see docs/spikes/passkeys.md.
     e2e-extension:
-        if: ${{ !github.event.repository.private }}
-        needs: [wasm, e2e-build]
+        if: ${{ !github.event.repository.private && needs.changes.outputs.extension == 'true' }}
+        needs: [changes, wasm, e2e-build]
         runs-on: ubuntu-latest
         services:
             mariadb:
@@ -350,8 +350,8 @@ jobs:
 
     # The web app in the WireCloud mode; the config starts the fake WireCloud.
     e2e-wirecloud:
-        if: ${{ !github.event.repository.private }}
-        needs: [wasm, e2e-build]
+        if: ${{ !github.event.repository.private && needs.changes.outputs.web == 'true' }}
+        needs: [changes, wasm, e2e-build]
         runs-on: ubuntu-latest
         services:
             mariadb:
@@ -400,8 +400,8 @@ jobs:
                   if-no-files-found: ignore
 
     extension:
-        if: ${{ !github.event.repository.private }}
-        needs: wasm
+        if: ${{ !github.event.repository.private && needs.changes.outputs.extension == 'true' }}
+        needs: [changes, wasm]
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -476,7 +476,8 @@ jobs:
     # the Credential Manager instead of sockets, a terminal and the Secret
     # Service. The toolchain comes from rust-toolchain.toml.
     cli-windows:
-        if: ${{ !github.event.repository.private }}
+        if: ${{ !github.event.repository.private && needs.changes.outputs.rust == 'true' }}
+        needs: [changes]
         runs-on: windows-latest
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -485,7 +486,8 @@ jobs:
             - run: cargo test -p wirevault-cli -p desktop-ipc
 
     image:
-        if: ${{ !github.event.repository.private }}
+        if: ${{ !github.event.repository.private && needs.changes.outputs.image == 'true' }}
+        needs: [changes]
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

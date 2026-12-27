@@ -507,7 +507,12 @@ release. The sections below hold the details.
       [First release: dry run, then final](#first-release-dry-run-then-final).
 - [ ] Desktop and CI jobs that never ran: the macOS jobs of `ci.yml` (never
       compiled), `cargo audit` in the `rust` job, the `ubuntu-22.04` runner
-      of the desktop builds.
+      of the desktop builds. The same goes for the jobs added when CI was
+      split up: `changes` (the area filter `scripts/ci-changes.mjs`, which
+      must turn every area on for a tag), `lint`, `server`, `audit` (without
+      `npm ci`), `mobile`, `e2e-build` and the E2E jobs `e2e-web` (four
+      shards), `e2e-extension` and `e2e-wirecloud`. They only ran locally,
+      replayed step by step.
 - [ ] CLI jobs that never ran: the `ubuntu-22.04-arm` runner, the macOS
       build of the CLI (`aws-lc-sys`, and the `x86_64-apple-darwin` cross
       build on the arm64 runner), the Windows CI (`cli-windows`) with the
