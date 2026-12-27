@@ -124,7 +124,10 @@ the timings on (the Windows folder has no workspace packages) and builds a
 debug-signed release APK that allows plain http, for measuring only; it
 replaces the debug build, so `android.sh install` comes again before
 `run.sh`. `first` clears the app's data and connects before unlocking,
-`later` restarts the connected app (run `first` before it):
+`later` restarts the connected app (run `first` before it). The emulator's
+state alone changes the times by about a factor of two (an emulator running
+for hours against one right after a cold boot, PIN 1111 on the keyguard), so
+compare only runs made in the same state:
 
 ```bash
 # each through the heavy lock
