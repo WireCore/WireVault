@@ -65,3 +65,17 @@ test('the server reaches its e2e users and the image', () => {
 			!a.rust
 	);
 });
+
+test('the desktop crate is checked by the rust job', () => {
+	assert.ok(
+		areas(['apps/desktop/src-tauri/src/main.rs'], { all: false }).rust
+	);
+});
+
+test('the cargo config turns on every area', () => {
+	assert.ok(
+		Object.values(areas(['.cargo/config.toml'], { all: false })).every(
+			Boolean
+		)
+	);
+});
