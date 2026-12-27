@@ -637,6 +637,9 @@ On the release candidate, with a test account on a test server.
       404 while the repository is private, and no release carries an
       Android build yet. Make the repository public and attach the app, or
       point the link to the store listing.
+- [ ] A store build of the mobile app must not come from a tree where
+      `scripts/mobile/android.sh release` left its measurement manifest
+      (cleartext traffic allowed); `android.sh build` removes it.
 - [ ] The Chrome Web Store and Edge Add-ons item ids, assigned at the first
       upload above, are in `CHROMIUM_IDS`
       (`apps/desktop/src-tauri/src/native_messaging/manifests.rs`); release
