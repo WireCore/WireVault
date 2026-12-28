@@ -8,13 +8,18 @@
 //! On Linux the app holds a delay inhibitor for sleep (logind's `Inhibit`):
 //! at `PrepareForSleep(true)` it locks, waits until the frontend confirmed
 //! the lock (at most [`SLEEP_GRACE`], within logind's default 5 s), then
-//! lets the system sleep; after the resume it takes a new one.
+//! lets the system sleep; after the resume it takes a new one. A lost
+//! connection to the system bus locks too, and the app connects again.
 
 use std::time::Duration;
 
 /// How long the system's sleep waits for the vault's lock.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const SLEEP_GRACE: Duration = Duration::from_secs(4);
+
+/// The pause before connecting to a lost system bus again.
+#[cfg(target_os = "linux")]
+const RECONNECT: Duration = Duration::from_secs(1);
 
 // The Windows messages that lock, here so their test runs everywhere.
 const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
@@ -46,11 +51,37 @@ pub fn start(
     locked: impl Fn() -> bool + Send + Sync + 'static,
 ) {
     tauri::async_runtime::spawn(async move {
-        let watched = async { watch(zbus::Connection::system().await?, &on_lock, &locked).await };
-        if let Err(error) = watched.await {
-            eprintln!("WireVault: no lock on system lock or suspend: {error}");
-        }
+        keep_watching(&zbus::connection::Builder::system, &on_lock, &locked).await;
     });
+}
+
+/// Watches again after a lost connection. Losing it locks, as a lock or
+/// suspend could go unheard until the next one stands: another user of the
+/// computer can cut zbus 5 off the bus (RUSTSEC-2026-0724).
+#[cfg(target_os = "linux")]
+async fn keep_watching(
+    connect: &(impl Fn() -> zbus::Result<zbus::connection::Builder<'static>> + Sync),
+    on_lock: &(impl Fn() + Sync),
+    locked: &(impl Fn() -> bool + Sync),
+) {
+    let mut watched = false;
+    loop {
+        let lost = async { watch(connect()?.build().await?, on_lock, locked).await };
+        match lost.await {
+            Ok(()) => {
+                eprintln!("WireVault: lost the system bus, locking and connecting again");
+                watched = true;
+                on_lock();
+            }
+            Err(error) if !watched => {
+                eprintln!("WireVault: no lock on system lock or suspend: {error}");
+                return;
+            }
+            // The bus is not back yet.
+            Err(_) => {}
+        }
+        tokio::time::sleep(RECONNECT).await;
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -84,7 +115,8 @@ trait Session {
     fn locked_hint(&self) -> zbus::Result<bool>;
 }
 
-/// Until the bus goes away. Signals count only from logind itself (the
+/// `Ok` once the bus goes away, an error if the watch could not start.
+/// Signals count only from logind itself (the
 /// proxies match its name), and `Lock` and `LockedHint` only for the app's
 /// session: "auto"
 /// is the caller's session, or the user's graphical one when the app runs
@@ -136,7 +168,7 @@ async fn watch(
                     on_lock();
                 }
             }
-            else => return Ok(()),
+            () = bus.closed() => return Ok(()),
         }
     }
 }
@@ -336,18 +368,25 @@ mod tests {
                 let _ = self.0.wait();
             }
         }
-        let mut daemon = Daemon(
-            Command::new("dbus-daemon")
-                .args(["--session", "--nofork", "--print-address"])
-                .stdout(Stdio::piped())
-                .spawn()
-                .expect("dbus-daemon (desktop container)"),
-        );
-        let mut address = String::new();
-        BufReader::new(daemon.0.stdout.take().unwrap())
-            .read_line(&mut address)
-            .unwrap();
-        let address = address.trim();
+        // A fixed socket: the second daemon comes back at the same address.
+        let socket = std::env::temp_dir().join(format!("wv-lockwatch-{}", std::process::id()));
+        let address = format!("unix:path={}", socket.display());
+        let start_daemon = || {
+            let mut daemon = Daemon(
+                Command::new("dbus-daemon")
+                    .args(["--session", "--nofork", "--print-address", "--address"])
+                    .arg(&address)
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .expect("dbus-daemon (desktop container)"),
+            );
+            // Printed once it listens.
+            BufReader::new(daemon.0.stdout.take().unwrap())
+                .read_line(&mut String::new())
+                .unwrap();
+            daemon
+        };
+        let daemon = start_daemon();
 
         let taken = Taken::default();
         // Whether the app still holds inhibitor `n` (`None`: not taken).
@@ -357,30 +396,37 @@ mod tests {
             let end = taken.get_mut(n)?;
             Some(!matches!(end.read(&mut [0]), Ok(0)))
         };
-        let logind = zbus::connection::Builder::address(address)
-            .unwrap()
-            .name("org.freedesktop.login1")
-            .unwrap()
-            .serve_at(MANAGER, Manager(taken.clone()))
-            .unwrap()
-            .serve_at(OWN, Session::default())
-            .unwrap()
-            .serve_at(OTHER, Session::default())
-            .unwrap()
-            .build()
-            .await
-            .unwrap();
-        let app = zbus::connection::Builder::address(address)
-            .unwrap()
-            .build()
-            .await
-            .unwrap();
+        let start_logind = async || {
+            zbus::connection::Builder::address(address.as_str())
+                .unwrap()
+                .name("org.freedesktop.login1")
+                .unwrap()
+                .serve_at(MANAGER, Manager(taken.clone()))
+                .unwrap()
+                .serve_at(OWN, Session::default())
+                .unwrap()
+                .serve_at(OTHER, Session::default())
+                .unwrap()
+                .build()
+                .await
+                .unwrap()
+        };
+        // No logind on the bus (containers): gives up, without a lock.
+        let bus = address.clone();
+        let connect = move || zbus::connection::Builder::address(bus.as_str());
+        timeout(
+            Duration::from_secs(10),
+            keep_watching(&connect, &|| panic!("locked without logind"), &|| true),
+        )
+        .await
+        .expect("still watching without logind");
+        let logind = start_logind().await;
         let (locked, mut locks) = mpsc::unbounded_channel();
         // The frontend's confirmation of the lock.
         let confirmed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
         let confirm = confirmed.clone();
         tokio::spawn(async move {
-            watch(app, &move || locked.send(()).unwrap(), &move || {
+            keep_watching(&connect, &move || locked.send(()).unwrap(), &move || {
                 confirm.load(std::sync::atomic::Ordering::SeqCst)
             })
             .await
@@ -477,5 +523,26 @@ mod tests {
         assert!(heard(&mut locks, 2000).await, "LockedHint true not heard");
         hint(OWN, false).await;
         assert!(!heard(&mut locks, 500).await, "LockedHint false locked");
+
+        // The bus goes away: locks once, then watches the next one.
+        drop(daemon);
+        assert!(heard(&mut locks, 2000).await, "lost bus did not lock");
+        assert!(
+            !heard(&mut locks, 1500).await,
+            "locked again while reconnecting"
+        );
+        let _daemon = start_daemon();
+        let logind = start_logind().await;
+        let mut again = false;
+        for _ in 0..100 {
+            Session::lock(&SignalEmitter::new(&logind, OWN).unwrap())
+                .await
+                .unwrap();
+            if heard(&mut locks, 100).await {
+                again = true;
+                break;
+            }
+        }
+        assert!(again, "Lock not heard after reconnecting");
     }
 }

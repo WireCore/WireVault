@@ -12,6 +12,13 @@ All notable changes to WireVault are documented here. The format follows
   icon instead of the placeholder padlock.
 - The web app shows the logo in the browser tab.
 
+### Security
+
+- Desktop app on Linux: losing the connection to the system bus locks the vault,
+  and the app connects again. Before, a lock of the screen or a suspend went
+  unnoticed from then on; another user of the same computer could cause this
+  (RUSTSEC-2026-0724 in `zbus`).
+
 ## [0.1.0-rc.3] - 2026-12-27
 
 First public release: the server with the web app, the browser extension, the
