@@ -110,7 +110,10 @@ export function Collections({
 					onOpenChange={setOpen}
 					title={t('organize.collections')}
 				>
-					<View className="gap-4 py-2" testID="collections-sheet">
+					<View
+						className="gap-4 px-3 py-2"
+						testID="collections-sheet"
+					>
 						{off && (
 							<Text variant="muted" className="text-[13px]">
 								{t('organize.offline')}

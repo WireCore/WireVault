@@ -198,6 +198,8 @@ export default function ItemScreen() {
 				)}
 			</View>
 			<ScrollView
+				// The sheet for a new collection lies in here with its text field.
+				keyboardShouldPersistTaps="handled"
 				contentContainerClassName="gap-4 px-4 pt-1"
 				contentContainerStyle={{ paddingBottom: bottom + 34 }}
 				testID="item-view"

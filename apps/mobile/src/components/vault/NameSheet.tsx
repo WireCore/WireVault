@@ -50,6 +50,13 @@ export function NameSheet({
 			open={!!edit}
 			onOpenChange={(open) => !open && onClose()}
 			title={edit ? t(TITLES[edit.area.kind][edit.mode]) : ''}
+			// Tall where a name is typed, so it all lies above the keyboard: a
+			// modal does not learn of that on Android.
+			size={
+				edit?.mode === 'new' || edit?.mode === 'rename'
+					? 'xl'
+					: undefined
+			}
 		>
 			{edit && (
 				<Form
@@ -129,7 +136,7 @@ function Form({
 	}
 
 	return (
-		<View className="gap-4 py-2">
+		<View className="gap-4 px-3 py-2">
 			{mode === 'delete' && (
 				<Text className="text-[15px] leading-[22px]">
 					{t(
