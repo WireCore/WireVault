@@ -6,6 +6,7 @@ import {
 	Text,
 } from '@wirecore/wirelayer-native';
 import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
+import { errorCode } from '@wirevault/client/lib/errors';
 import { leakCheck } from '@wirevault/client/lib/health';
 import { score } from '@wirevault/client/lib/passwordStrength';
 import type { FieldJs } from '@wirevault/core-wasm';
@@ -478,12 +479,29 @@ const ERRORS = new Set([
 	'SSH_GENERATE',
 	'ATTACHMENT_OFFLINE',
 	'READ_ONLY',
+	'NAME_EMPTY',
+	'NAME_TOO_LONG',
+	'ITEM_NOT_FOUND',
+	'S-CF',
+	'CONFLICT',
+	'RO-VER',
+	'RO-FOLD',
+	'ORGANIZE_OFFLINE',
+	'MOVE_PLACE_FAILED',
+	'FOLDERS_UNREADABLE',
+	'FOLDERS_TOO_LARGE',
+	'FOLDERS_INVALID',
+	'FOLDER_CYCLE',
+	'FOLDER_TOO_DEEP',
+	'COLLECTION_CYCLE',
+	'ORG_META_UNREADABLE',
+	'META_LOCKED',
 ]);
 
 /// What a screen says about a failure: the core's and the client's codes
 /// it knows, otherwise that something went wrong.
 export function errorText(e: unknown) {
-	const code = e instanceof Error ? e.message : '';
+	const code = errorCode(e) ?? (e instanceof Error ? e.message : '');
 	return ERRORS.has(code)
 		? t(`edit.errors.${code}` as TextKey)
 		: t('edit.error');

@@ -22,10 +22,14 @@ import { typeGroups } from '../../lib/typeChoices';
 import { selectLists } from '../../lib/vaultData';
 
 /// M-Typauswahl: the type of a new item, then M-Neu. "QR-Code scannen"
-/// makes a login from an otpauth code. `vault`: the vault the list showed.
+/// makes a login from an otpauth code. `vault`, `folder`: what the
+/// list showed.
 export default function NewItem() {
 	const locale = useLocale();
-	const { vault } = useLocalSearchParams<{ vault?: string }>();
+	const { vault, folder } = useLocalSearchParams<{
+		vault?: string;
+		folder?: string;
+	}>();
 	const { top, bottom } = useSafeAreaInsets();
 	useStoreVersion(useItemsStore(), selectLists);
 	const groups = typeGroups(locale);
@@ -35,13 +39,20 @@ export default function NewItem() {
 			if (scanned.totp)
 				router.replace({
 					pathname: '/edit',
-					params: { type: 'login', scanned: '1', vault },
+					params: { type: 'login', scanned: '1', vault, folder },
 				});
 			scanned.wanted = false;
-		}, [vault])
+		}, [vault, folder])
 	);
 	const open = (type: string, vaultId = vault) =>
-		router.replace({ pathname: '/edit', params: { type, vault: vaultId } });
+		router.replace({
+			pathname: '/edit',
+			params: {
+				type,
+				vault: vaultId,
+				folder: vaultId === vault ? folder : undefined,
+			},
+		});
 	return (
 		<View className="flex-1 bg-bg">
 			<View

@@ -178,19 +178,30 @@ export function conflictName(
 }
 
 type Writer = {
+	items: Map<string, DecryptedItem>;
+	placeOf: (id: string) => string | null;
 	save: (draft: DecryptedItem, base: ItemJs) => Promise<SavedItem>;
-	moveToVault: (id: string, vaultId: string) => Promise<void>;
+	moveToVault: (
+		id: string,
+		vaultId: string,
+		folderId: string | null
+	) => Promise<void>;
+	placeItem: (id: string, folderId: string | null) => Promise<void>;
 };
 
 /// Saves `item` as a change of `entry` (a new one always, an existing one
-/// only if it changed), then moves it to `vaultId`. `stored` gets the saved
-/// item before the move: after a failed move the editor stands on it, and a
-/// second save does not go out from the old base.
+/// only if it changed), then moves it to `vaultId`, then into `folderId` of
+/// it (null: the top level; undefined: not chosen, a move puts it at the top
+/// level). `stored` gets the saved item before the move, and again when it
+/// moved but its place was not stored: after a failure the editor stands on
+/// it, and a second save sends only what is missing. `MOVE_PLACE_FAILED`:
+/// all is saved but the folder.
 export async function saveAndMove(
 	store: Writer,
 	entry: DecryptedItem,
 	item: ItemJs,
 	vaultId: string,
+	folderId: string | null | undefined,
 	stored: (saved: SavedItem) => void
 ): Promise<SavedItem> {
 	const isNew = entry.revision === 0;
@@ -206,7 +217,18 @@ export async function saveAndMove(
 				)
 			: entry;
 	stored(saved);
-	if (saved.vaultId !== vaultId) await store.moveToVault(saved.id, vaultId);
+	if (saved.vaultId !== vaultId)
+		await store
+			.moveToVault(saved.id, vaultId, folderId ?? null)
+			.catch((error: Error) => {
+				if (error.message === 'MOVE_PLACE_FAILED')
+					stored({ ...saved, ...store.items.get(saved.id) });
+				throw error;
+			});
+	else if (folderId !== undefined && folderId !== store.placeOf(saved.id))
+		await store.placeItem(saved.id, folderId).catch((cause: unknown) => {
+			throw new Error('MOVE_PLACE_FAILED', { cause });
+		});
 	return saved;
 }
 
@@ -219,6 +241,8 @@ export type KeptDraft = {
 	entry: DecryptedItem;
 	item: ItemJs;
 	vaultId: string;
+	// The folder chosen in it, if any was.
+	folderId?: string | null;
 };
 const KEEP_MS = 10 * 60_000;
 let kept: (KeptDraft & { at: number }) | null = null;

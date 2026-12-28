@@ -123,6 +123,43 @@ export const en: Record<keyof typeof de, string> = {
 	'search.emptyTitle': 'Nothing found',
 	'search.emptyText':
 		'The search looks at title, username, website, tags, folder and collections.',
+	// Folders and collections (not on the boards; the web app's words).
+	'organize.folder': 'Folder',
+	'organize.noFolder': 'No folder',
+	'organize.collections': 'Collections',
+	'organize.none': 'None',
+	'organize.name': 'Name',
+	'organize.area': 'Area',
+	'organize.topLevel': 'Top level',
+	'organize.folderParent': 'Inside folder',
+	'organize.collectionParent': 'Inside collection',
+	'organize.folderNew': 'New folder',
+	'organize.collectionNew': 'New collection',
+	'organize.folderSub': 'Create subfolder',
+	'organize.collectionSub': 'Create collection below',
+	'organize.rename': 'Rename',
+	'organize.move': 'Move',
+	'organize.delete': 'Delete',
+	'organize.folderRename': 'Rename folder',
+	'organize.collectionRename': 'Rename collection',
+	'organize.folderMove': 'Move folder',
+	'organize.collectionMove': 'Move collection',
+	'organize.folderDelete': 'Delete folder?',
+	'organize.collectionDelete': 'Delete collection?',
+	'organize.folderDeleteBody': '“{name}” is deleted. The items are kept.',
+	'organize.folderDeleteBodyOne':
+		'“{name}” and 1 subfolder are deleted. The items are kept.',
+	'organize.folderDeleteBodyMany':
+		'“{name}” and {count} subfolders are deleted. The items are kept.',
+	'organize.collectionDeleteBody': '“{name}” is deleted. The items are kept.',
+	'organize.collectionDeleteBodyOne':
+		'“{name}” and 1 collection below it are deleted. The items are kept.',
+	'organize.collectionDeleteBodyMany':
+		'“{name}” and {count} collections below it are deleted. The items are kept.',
+	'organize.folderActions': 'Actions for folder {path}',
+	'organize.collectionActions': 'Actions for collection {path}',
+	'organize.offline':
+		'You can change folders and collections only while connected to the server.',
 	'item.back': 'Back',
 	'item.favorite': 'Favorite',
 	'item.show': 'Show {label}',
@@ -296,6 +333,35 @@ export const en: Record<keyof typeof de, string> = {
 		'The server cannot be reached right now. Load attachments once you are online again.',
 	'edit.errors.READ_ONLY':
 		'This app can only read until the update. Nothing was changed.',
+	'edit.errors.NAME_EMPTY': 'Enter a name.',
+	'edit.errors.NAME_TOO_LONG':
+		'The name is too long: folders have at most 200 characters, collections at most 100.',
+	'edit.errors.ITEM_NOT_FOUND':
+		'This no longer exists: it was deleted meanwhile.',
+	'edit.errors.S-CF': 'This was just changed elsewhere. Try again.',
+	'edit.errors.CONFLICT':
+		'Someone changed this meanwhile. It was reloaded: try again.',
+	'edit.errors.RO-VER': 'The key of this vault has just changed. Try again.',
+	'edit.errors.RO-FOLD':
+		'The key of this vault is being renewed. Try again in a moment.',
+	'edit.errors.ORGANIZE_OFFLINE':
+		'You can change folders and collections only while connected to the server.',
+	'edit.errors.MOVE_PLACE_FAILED': 'Saved, but not put into the folder.',
+	'edit.errors.FOLDERS_UNREADABLE':
+		'The folders of this vault cannot be read on this device. So that nothing is lost, you cannot change them here.',
+	'edit.errors.FOLDERS_TOO_LARGE':
+		'The folders of this vault are too large to save together. Shorten folder names or delete folders.',
+	'edit.errors.FOLDERS_INVALID': 'A vault has at most 1000 folders.',
+	'edit.errors.FOLDER_CYCLE':
+		'A folder cannot be moved into itself or one of its subfolders.',
+	'edit.errors.FOLDER_TOO_DEEP':
+		'That is too deep: a vault has at most 20 levels of folders.',
+	'edit.errors.COLLECTION_CYCLE':
+		'A collection cannot be moved into itself or one of the collections below it.',
+	'edit.errors.ORG_META_UNREADABLE':
+		'The folder and collections of this item cannot be read on this device. So that nothing is lost, you cannot change them here.',
+	'edit.errors.META_LOCKED':
+		'The personal collections of this item are locked until you restore your old key.',
 	'edit.fieldTypes.text': 'Text',
 	'edit.fieldTypes.concealed': 'Hidden text',
 	'edit.fieldTypes.url': 'URL',

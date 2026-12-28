@@ -138,7 +138,7 @@ describe('editing', () => {
 		).toEqual(['Titel', 'Typ', 'Zugang', 'Passwort', 'gone']);
 	});
 
-	it('after a failed move stands on the saved item, so saving again only moves', async () => {
+	describe('saveAndMove: the entry, then its vault, then its folder', () => {
 		const entry: DecryptedItem = {
 			id: 'i1',
 			vaultId: 'v1',
@@ -147,60 +147,135 @@ describe('editing', () => {
 			deletedAt: null,
 			updatedAt: '2026-01-01T00:00:00Z',
 		};
-		const save = vi.fn<
-			(draft: DecryptedItem, base: ItemJs) => Promise<SavedItem>
-		>(async (draft) => ({
-			...draft,
-			revision: draft.revision + 1,
-		}));
-		const moveToVault = vi
-			.fn()
-			.mockRejectedValueOnce(new TypeError('offline'))
-			.mockResolvedValueOnce(undefined);
-		let base = entry;
 		const edited = item('Neu', []);
-		await expect(
-			saveAndMove({ save, moveToVault }, base, edited, 'v2', (s) => {
-				base = s;
-			})
-		).rejects.toThrow('offline');
-		expect(save).toHaveBeenCalledTimes(1);
-		expect(save.mock.calls[0][1]).toEqual(entry.item);
-		expect(base).toMatchObject({
-			revision: 4,
-			vaultId: 'v1',
-			item: edited,
+		/// A store that keeps the entry and its place; `calls`: what went out.
+		function store(place: string | null = null) {
+			const calls: string[] = [];
+			const items = new Map([[entry.id, entry]]);
+			let folder = place;
+			const s = {
+				items,
+				placeOf: () => folder,
+				save: vi.fn<
+					(draft: DecryptedItem, base: ItemJs) => Promise<SavedItem>
+				>(async (draft) => {
+					calls.push(`save ${draft.vaultId}`);
+					const saved = { ...draft, revision: draft.revision + 1 };
+					items.set(saved.id, saved);
+					return saved;
+				}),
+				moveToVault: vi.fn<
+					(
+						id: string,
+						vaultId: string,
+						folderId: string | null
+					) => Promise<void>
+				>(async (id, vaultId, folderId) => {
+					calls.push(`move ${vaultId} ${folderId}`);
+					const e = items.get(id)!;
+					items.set(id, { ...e, vaultId, revision: e.revision + 1 });
+					folder = folderId;
+				}),
+				placeItem: vi.fn<
+					(id: string, folderId: string | null) => Promise<void>
+				>(async (_, folderId) => {
+					calls.push(`place ${folderId}`);
+					folder = folderId;
+				}),
+			};
+			return { ...s, calls };
+		}
+		/// The editor: what it stands on after each try.
+		function editor(s: ReturnType<typeof store>, start = entry) {
+			let at = start;
+			return {
+				at: () => at,
+				save: (
+					next: ItemJs,
+					vaultId: string,
+					folderId?: string | null
+				) =>
+					saveAndMove(s, at, next, vaultId, folderId, (saved) => {
+						at = saved;
+					}),
+			};
+		}
+
+		it('only the folder changed: no new version of the entry', async () => {
+			const s = store();
+			await editor(s).save(entry.item, 'v1', 'f1');
+			expect(s.calls).toEqual(['place f1']);
 		});
 
-		// Save again: nothing changed since, so no second update; the move.
-		await saveAndMove({ save, moveToVault }, base, edited, 'v2', () => {});
-		expect(save).toHaveBeenCalledTimes(1);
-		expect(moveToVault).toHaveBeenLastCalledWith('i1', 'v2');
-	});
+		it('leaves the place alone unless it was chosen and differs', async () => {
+			const s = store('f1');
+			await editor(s).save(entry.item, 'v1');
+			await editor(s).save(entry.item, 'v1', 'f1');
+			expect(s.calls).toEqual([]);
+			await editor(s).save(entry.item, 'v1', null);
+			expect(s.calls).toEqual(['place null']);
+		});
 
-	it('saves a new item into the chosen vault and moves nothing', async () => {
-		const save = vi.fn(async (draft: DecryptedItem) => ({
-			...draft,
-			revision: 1,
-		}));
-		const moveToVault = vi.fn();
-		const draft: DecryptedItem = {
-			id: 'n1',
-			vaultId: 'v1',
-			revision: 0,
-			item: item('', []),
-			deletedAt: null,
-			updatedAt: '2026-01-01T00:00:00Z',
-		};
-		await saveAndMove(
-			{ save, moveToVault },
-			draft,
-			draft.item,
-			'v2',
-			() => {}
-		);
-		expect(save.mock.calls[0][0]).toMatchObject({ vaultId: 'v2' });
-		expect(moveToVault).not.toHaveBeenCalled();
+		it('another vault with a folder is one move', async () => {
+			const s = store('f1');
+			await editor(s).save(edited, 'v2', 'g1');
+			expect(s.calls).toEqual(['save v1', 'move v2 g1']);
+		});
+
+		it('after a failed move stands on the saved item, so saving again only moves', async () => {
+			const s = store();
+			const e = editor(s);
+			s.moveToVault.mockRejectedValueOnce(new TypeError('offline'));
+			await expect(e.save(edited, 'v2')).rejects.toThrow('offline');
+			expect(s.save.mock.calls[0][1]).toEqual(entry.item);
+			expect(e.at()).toMatchObject({
+				revision: 4,
+				vaultId: 'v1',
+				item: edited,
+			});
+			await e.save(edited, 'v2');
+			expect(s.save).toHaveBeenCalledTimes(1);
+			expect(s.moveToVault).toHaveBeenLastCalledWith('i1', 'v2', null);
+		});
+
+		it('moved but not placed: stands in the new vault, saving again only places', async () => {
+			const s = store('f1');
+			const e = editor(s);
+			s.moveToVault.mockImplementationOnce(async () => {
+				s.items.set('i1', {
+					...s.items.get('i1')!,
+					vaultId: 'v2',
+					revision: 5,
+				});
+				throw new Error('MOVE_PLACE_FAILED');
+			});
+			await expect(e.save(edited, 'v2', 'g1')).rejects.toThrow(
+				'MOVE_PLACE_FAILED'
+			);
+			expect(e.at()).toMatchObject({ vaultId: 'v2', revision: 5 });
+			await e.save(edited, 'v2', 'g1');
+			expect(s.calls).toEqual(['save v1', 'place g1']);
+		});
+
+		it('a new entry goes into the chosen vault and moves nothing', async () => {
+			const s = store();
+			await editor(s, { ...entry, revision: 0 }).save(edited, 'v2');
+			expect(s.calls).toEqual(['save v2']);
+		});
+
+		it('the connection breaks before the folder: saved, and a second try makes no second entry', async () => {
+			const s = store();
+			const e = editor(s, { ...entry, revision: 0 });
+			const lost = new Error('ORGANIZE_OFFLINE');
+			s.placeItem.mockRejectedValueOnce(lost);
+			await expect(e.save(edited, 'v1', 'f1')).rejects.toMatchObject({
+				message: 'MOVE_PLACE_FAILED',
+				cause: lost,
+			});
+			expect(e.at().revision).toBe(1);
+			await e.save(edited, 'v1', 'f1');
+			expect(s.calls).toEqual(['save v1', 'place f1']);
+		});
 	});
 
 	it('keeps an edit that met the session end for the same account, once and for 10 minutes', () => {

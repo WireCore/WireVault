@@ -9,6 +9,8 @@ import {
 import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 import { changeType as asType } from '@wirevault/client/lib/changeType';
 import { ApiError, errorCode } from '@wirevault/client/lib/errors';
+import { pathOptions } from '@wirevault/client/lib/tree';
+import { uuidv7 } from '@wirevault/client/lib/uuid';
 import { targetVault } from '@wirevault/client/model';
 import { useDataStore } from '@wirevault/client/stores/data';
 import { useHealthStore } from '@wirevault/client/stores/health';
@@ -34,6 +36,7 @@ import {
 	errorText,
 } from '../../components/edit/FieldEditor';
 import { ChoiceBox, TextBox } from '../../components/edit/TextBox';
+import { NameSheet, OptionSheet } from '../../components/vault/NameSheet';
 import { t, useLocale, type TextKey } from '../../i18n';
 import { applySaved } from '../../lib/autofill';
 import { compat } from '../../lib/compat';
@@ -49,6 +52,8 @@ import {
 	totpLabel,
 	writableVaults,
 } from '../../lib/editing';
+import { offline } from '../../lib/offline';
+import { canArrange, type NodeEdit } from '../../lib/places';
 import { scanned, scannedTotp } from '../../lib/scanned';
 import { useStore, useStoreVersion } from '../../lib/storeBridge';
 import { typeGroups } from '../../lib/typeChoices';
@@ -56,6 +61,9 @@ import { typeText } from '../../lib/typeText';
 import { selectLists } from '../../lib/vaultData';
 
 const selectReadOnly = (c: typeof compat) => c.readOnly;
+const selectOffline = (o: typeof offline) => o.on;
+// The folder sheet's last row; no folder has this id.
+const NEW_FOLDER = 'new';
 // A JSON round trip: plain objects for the core, no `undefined`.
 const plain = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
@@ -63,14 +71,15 @@ type Params = {
 	id?: string;
 	type?: string;
 	vault?: string;
+	folder?: string;
 	scanned?: string;
 	saved?: string;
 	restored?: string;
 };
 
 /// M-Neu (`type`, from M-Typauswahl) and M-Bearbeiten (`id`): title, type,
-/// vault and the fields; saving goes through the client (offline it waits
-/// in the queue), a merge with conflicts opens M-Konflikt.
+/// vault, folder and the fields; saving goes through the client (offline it
+/// waits in the queue), a merge with conflicts opens M-Konflikt.
 export default function EditItem() {
 	const locale = useLocale();
 	const params = useLocalSearchParams<Params>();
@@ -79,15 +88,22 @@ export default function EditItem() {
 	const data = useDataStore();
 	useStoreVersion(items, selectLists);
 	const readOnly = useStore(compat, selectReadOnly);
+	const off = useStore(offline, selectOffline);
 	// The item as the editor opened (revision 0 for a new one): the merge's
 	// base.
 	const [entry, setEntry] = useState<DecryptedItem | null>(null);
 	const [draft, setDraft] = useState<ItemJs | null>(null);
 	const [vaultId, setVaultId] = useState('');
+	// The chosen folder of that vault, null for none; undefined: not chosen,
+	// the item stays where it lies.
+	const [chosen, setChosen] = useState<string | null>();
+	const [newFolder, setNewFolder] = useState<NodeEdit | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState('');
 	const [missing, setMissing] = useState<string[]>([]);
-	const [sheet, setSheet] = useState<'type' | 'vault' | 'field' | null>(null);
+	const [sheet, setSheet] = useState<
+		'type' | 'vault' | 'folder' | 'field' | null
+	>(null);
 	const start = useRef('');
 	// Saved or discarded: the screen may go without asking.
 	const [leaving, setLeaving] = useState(false);
@@ -104,6 +120,7 @@ export default function EditItem() {
 					start.current = JSON.stringify(kept.entry.item);
 					setEntry(kept.entry);
 					setVaultId(kept.vaultId);
+					setChosen(kept.folderId);
 					setDraft(kept.item);
 					return;
 				}
@@ -151,6 +168,7 @@ export default function EditItem() {
 				if (saved) applySaved(item, saved);
 				setEntry(created);
 				setVaultId(created.vaultId);
+				if (target === params.vault) setChosen(params.folder);
 				setDraft(item);
 			} catch (e) {
 				setError(errorText(e));
@@ -174,8 +192,29 @@ export default function EditItem() {
 		}, [])
 	);
 
+	const folders = items.vaults.find((v) => v.id === vaultId)?.folders ?? [];
+	// Offline the choice does not count: places never wait for the server.
+	// One that is gone meanwhile is none.
+	const folderId =
+		off || chosen === undefined
+			? undefined
+			: folders.some((f) => f.id === chosen)
+				? chosen
+				: null;
+	const place =
+		entry && vaultId === entry.vaultId ? items.placeOf(entry.id) : null;
+	const shownFolder = folderId === undefined ? place : folderId;
+	// A new item starts in the folder the list showed.
+	const startFolder =
+		(entry?.revision === 0 &&
+			vaultId === params.vault &&
+			folders.find((f) => f.id === params.folder)?.id) ||
+		place;
 	// Leaving with changes asks first (Abbrechen and the back button).
-	const dirty = !!draft && JSON.stringify(draft) !== start.current;
+	const dirty =
+		!!draft &&
+		(JSON.stringify(draft) !== start.current ||
+			(folderId !== undefined && folderId !== startFolder));
 	const allowLeave = usePreventRemove(dirty && !leaving, ({ repeat }) => {
 		void confirm({
 			title: t('edit.discardTitle'),
@@ -233,6 +272,12 @@ export default function EditItem() {
 				!!data.templateFor(draft.type, v.id))
 	);
 	const shared = items.shared.has(entry.id);
+	const arrange =
+		writable && !shared && canArrange(items, vaultId, readOnly, false);
+	const folderOptions = [
+		{ value: '', label: t('organize.noFolder') },
+		...pathOptions(folders),
+	];
 
 	const update = (change: (item: ItemJs) => void) =>
 		setDraft((d) => {
@@ -326,6 +371,7 @@ export default function EditItem() {
 				entry!,
 				item,
 				vaultId,
+				folderId,
 				(s) => {
 					current = s;
 					setEntry(s);
@@ -344,12 +390,19 @@ export default function EditItem() {
 			// The session ended: the vault locks and this screen goes; the
 			// edit waits for the same account's next unlock.
 			const account = accountOf();
-			if (e instanceof ApiError && e.status === 401 && account && current)
+			const reason = (e as Error).cause ?? e;
+			if (
+				reason instanceof ApiError &&
+				reason.status === 401 &&
+				account &&
+				current
+			)
 				keepDraft({
 					account,
 					entry: current,
 					item: plain(draft!),
 					vaultId,
+					folderId,
 				});
 			setError(
 				errorCode(e) === 'S-CF'
@@ -444,6 +497,28 @@ export default function EditItem() {
 						testID="edit-vault"
 					/>
 				</View>
+				{arrange && (
+					<View className="gap-1.5">
+						<View className="flex-row">
+							<ChoiceBox
+								label={t('organize.folder')}
+								value={
+									folderOptions.find(
+										(f) => f.value === shownFolder
+									)?.label ?? t('organize.noFolder')
+								}
+								disabled={off}
+								onPress={() => setSheet('folder')}
+								testID="edit-folder"
+							/>
+						</View>
+						{off && (
+							<Text variant="muted" className="text-[13px]">
+								{t('organize.offline')}
+							</Text>
+						)}
+					</View>
+				)}
 				{draft.sections.map((section, si) => (
 					<Fragment key={section.id}>
 						{!!sectionLabel(section) && (
@@ -541,14 +616,48 @@ export default function EditItem() {
 							label={v.name}
 							chosen={v.id === vaultId}
 							onPress={() => {
-								setVaultId(v.id);
 								setSheet(null);
+								if (v.id === vaultId) return;
+								setVaultId(v.id);
+								// No folder there; back in its own vault it
+								// lies where it lay.
+								setChosen(
+									v.id === entry.vaultId ? undefined : null
+								);
 							}}
 							testID={`choose-vault-${v.name}`}
 						/>
 					))}
 				</View>
 			</Drawer>
+			<OptionSheet
+				open={sheet === 'folder'}
+				title={t('organize.folder')}
+				options={[
+					...folderOptions,
+					{ value: NEW_FOLDER, label: t('organize.folderNew') },
+				]}
+				chosen={shownFolder ?? ''}
+				onClose={() => setSheet(null)}
+				onChoose={(id) => {
+					setSheet(null);
+					if (id === NEW_FOLDER)
+						setNewFolder({
+							mode: 'new',
+							area: { kind: 'folder', vaultId },
+							id: uuidv7(),
+							name: '',
+							parentId: shownFolder,
+						});
+					else setChosen(id || null);
+				}}
+				testID="choose-folder"
+			/>
+			<NameSheet
+				edit={newFolder}
+				onClose={() => setNewFolder(null)}
+				onSaved={(made) => setChosen(made.id)}
+			/>
 			<Drawer
 				open={sheet === 'field'}
 				onOpenChange={(open) => !open && setSheet(null)}

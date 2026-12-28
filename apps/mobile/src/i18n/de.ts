@@ -135,6 +135,45 @@ export const de = {
 	'search.emptyTitle': 'Nichts gefunden',
 	'search.emptyText':
 		'Gesucht wird in Titel, Benutzername, Webseite, Tags, Ordner und Collections.',
+	// Folders and collections (not on the boards; the web app's words).
+	'organize.folder': 'Ordner',
+	'organize.noFolder': 'Kein Ordner',
+	'organize.collections': 'Collections',
+	'organize.none': 'Keine',
+	'organize.name': 'Name',
+	'organize.area': 'Bereich',
+	'organize.topLevel': 'Oberste Ebene',
+	'organize.folderParent': 'In Ordner',
+	'organize.collectionParent': 'In Collection',
+	'organize.folderNew': 'Neuer Ordner',
+	'organize.collectionNew': 'Neue Collection',
+	'organize.folderSub': 'Unterordner anlegen',
+	'organize.collectionSub': 'Untercollection anlegen',
+	'organize.rename': 'Umbenennen',
+	'organize.move': 'Verschieben',
+	'organize.delete': 'Löschen',
+	'organize.folderRename': 'Ordner umbenennen',
+	'organize.collectionRename': 'Collection umbenennen',
+	'organize.folderMove': 'Ordner verschieben',
+	'organize.collectionMove': 'Collection verschieben',
+	'organize.folderDelete': 'Ordner löschen?',
+	'organize.collectionDelete': 'Collection löschen?',
+	'organize.folderDeleteBody':
+		'„{name}“ wird gelöscht. Die Einträge bleiben erhalten.',
+	'organize.folderDeleteBodyOne':
+		'„{name}“ und 1 Unterordner werden gelöscht. Die Einträge bleiben erhalten.',
+	'organize.folderDeleteBodyMany':
+		'„{name}“ und {count} Unterordner werden gelöscht. Die Einträge bleiben erhalten.',
+	'organize.collectionDeleteBody':
+		'„{name}“ wird gelöscht. Die Einträge bleiben erhalten.',
+	'organize.collectionDeleteBodyOne':
+		'„{name}“ und 1 Untercollection werden gelöscht. Die Einträge bleiben erhalten.',
+	'organize.collectionDeleteBodyMany':
+		'„{name}“ und {count} Untercollections werden gelöscht. Die Einträge bleiben erhalten.',
+	'organize.folderActions': 'Aktionen für Ordner {path}',
+	'organize.collectionActions': 'Aktionen für Collection {path}',
+	'organize.offline':
+		'Ordner und Collections kannst du nur mit Verbindung zum Server ändern.',
 	'item.back': 'Zurück',
 	'item.favorite': 'Favorit',
 	'item.show': '{label} anzeigen',
@@ -319,6 +358,38 @@ export const de = {
 		'Der Server ist gerade nicht erreichbar. Anhänge lädst du, sobald du wieder online bist.',
 	'edit.errors.READ_ONLY':
 		'Diese App kann bis zum Update nur lesen. Nichts wurde geändert.',
+	'edit.errors.NAME_EMPTY': 'Gib einen Namen ein.',
+	'edit.errors.NAME_TOO_LONG':
+		'Der Name ist zu lang: Ordner haben höchstens 200 Zeichen, Collections höchstens 100.',
+	'edit.errors.ITEM_NOT_FOUND':
+		'Das gibt es nicht mehr: Es wurde inzwischen gelöscht.',
+	'edit.errors.S-CF':
+		'Das wurde gerade woanders geändert. Versuche es noch einmal.',
+	'edit.errors.CONFLICT':
+		'Jemand hat das inzwischen geändert. Es wurde neu geladen: Versuche es noch einmal.',
+	'edit.errors.RO-VER':
+		'Der Schlüssel dieses Tresors hat sich gerade geändert. Versuche es noch einmal.',
+	'edit.errors.RO-FOLD':
+		'Der Schlüssel dieses Tresors wird gerade erneuert. Versuche es gleich noch einmal.',
+	'edit.errors.ORGANIZE_OFFLINE':
+		'Ordner und Collections kannst du nur mit Verbindung zum Server ändern.',
+	'edit.errors.MOVE_PLACE_FAILED':
+		'Gespeichert, aber nicht in den Ordner gelegt.',
+	'edit.errors.FOLDERS_UNREADABLE':
+		'Die Ordner dieses Tresors lassen sich auf diesem Gerät nicht lesen. Damit nichts verloren geht, kannst du sie hier nicht ändern.',
+	'edit.errors.FOLDERS_TOO_LARGE':
+		'Die Ordner dieses Tresors sind zusammen zu groß zum Speichern. Kürze Ordnernamen oder lösche Ordner.',
+	'edit.errors.FOLDERS_INVALID': 'Ein Tresor hat höchstens 1000 Ordner.',
+	'edit.errors.FOLDER_CYCLE':
+		'Ein Ordner kann nicht in sich selbst oder einen seiner Unterordner verschoben werden.',
+	'edit.errors.FOLDER_TOO_DEEP':
+		'So tief geht es nicht: Ein Tresor hat höchstens 20 Ordnerebenen.',
+	'edit.errors.COLLECTION_CYCLE':
+		'Eine Collection kann nicht in sich selbst oder eine ihrer Untercollections verschoben werden.',
+	'edit.errors.ORG_META_UNREADABLE':
+		'Ordner und Collections dieses Eintrags lassen sich auf diesem Gerät nicht lesen. Damit nichts verloren geht, kannst du sie hier nicht ändern.',
+	'edit.errors.META_LOCKED':
+		'Die persönlichen Collections dieses Eintrags sind gesperrt, bis du deinen alten Schlüssel zurückholst.',
 	'edit.fieldTypes.text': 'Text',
 	'edit.fieldTypes.concealed': 'Verborgener Text',
 	'edit.fieldTypes.url': 'URL',

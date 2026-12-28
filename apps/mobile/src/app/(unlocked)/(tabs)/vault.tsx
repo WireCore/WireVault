@@ -109,7 +109,7 @@ export default function VaultTab() {
 	}
 
 	const empty = state === 'done' && total === 0;
-	// M-Typauswahl, into the vault the list shows (or whose folder) if any.
+	// M-Typauswahl, into the vault or folder the list shows, if any.
 	const canCreate = !readOnly && writableVaults(items.vaults).length > 0;
 	const create = () =>
 		router.push({
@@ -118,7 +118,7 @@ export default function VaultTab() {
 				current.kind === 'vault'
 					? { vault: current.id }
 					: current.kind === 'folder'
-						? { vault: current.vaultId }
+						? { vault: current.vaultId, folder: current.id }
 						: {},
 		});
 	const header = (

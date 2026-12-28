@@ -2,6 +2,7 @@ import { Button, IconButton, QrCode, Text } from '@wirecore/wirelayer-native';
 import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 import { findExpiring, type Expiring } from '@wirevault/client/lib/health';
 import { canShare } from '@wirevault/client/lib/shareRules';
+import { pathOf } from '@wirevault/client/lib/tree';
 import { useHealthStore } from '@wirevault/client/stores/health';
 import {
 	useItemsStore,
@@ -34,6 +35,7 @@ import { errorText } from '../../../components/edit/FieldEditor';
 import { CardGroup } from '../../../components/ui/CardGroup';
 import { Note } from '../../../components/ui/Note';
 import { useColor } from '../../../components/ui/useColor';
+import { Collections } from '../../../components/vault/CollectionSheet';
 import { CopyButton } from '../../../components/vault/CopyButton';
 import { ItemTile } from '../../../components/vault/ItemTile';
 import { t, useLocale, type Locale } from '../../../i18n';
@@ -104,6 +106,13 @@ export default function ItemScreen() {
 	);
 	const vault = items.vaults.find((v) => v.id === entry.vaultId);
 	const org = orgs.find((o) => o.id === vault?.orgId);
+	// Where it lies: its vault and folders.
+	const place = vault && [
+		vault.name,
+		...pathOf(items.placeOf(entry.id) ?? '', vault.folders).map(
+			(f) => f.name
+		),
+	];
 	const meta = canChangeMeta(items, entry, readOnly);
 	const favorite = !!items.metas.get(entry.id)?.favorite;
 	const notice = readOnlyNotice(items, orgs, entry);
@@ -207,7 +216,7 @@ export default function ItemScreen() {
 							{heroLine(
 								entry,
 								typeName,
-								vault?.name ?? null,
+								place?.join(' › ') ?? null,
 								org?.name ?? null
 							)}
 						</Text>
@@ -274,6 +283,7 @@ export default function ItemScreen() {
 						/>
 					))}
 				</CardGroup>
+				<Collections entry={entry} readOnly={readOnly} />
 				{entry.item.type === 'sshKey' && (
 					<Text
 						variant="muted"
