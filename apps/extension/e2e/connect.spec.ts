@@ -6,6 +6,7 @@ import {
 	ADMIN,
 	MASTER_PASSWORD,
 	begin,
+	openPage,
 	quietStart,
 	readCodesAndContinue,
 	setMasterPassword,
@@ -36,7 +37,7 @@ test.beforeEach(() => {
 
 async function toSessions(page: Page) {
 	await begin(page);
-	await page.getByRole('link', { name: 'Settings' }).click();
+	await openPage(page, 'Settings');
 	await page.getByRole('link', { name: 'Sessions' }).click();
 	await expect(page.getByTestId('sessions')).toBeVisible();
 	return page

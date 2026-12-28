@@ -21,6 +21,7 @@ import {
 	test,
 	watchCsp,
 	openShare,
+	openPage,
 } from './helpers';
 
 // An org collection filled by a member with write access and seen by one with
@@ -245,7 +246,7 @@ test('with exports blocked, a member cannot pick the org vault and the CSV holds
 	).not.toBeChecked();
 
 	await begin(b);
-	await link(b, 'Export and import').click();
+	await openPage(b, 'Export and import');
 	await expect(b.getByRole('checkbox', { name: VAULT })).toBeDisabled();
 	await expect(b.getByRole('checkbox', { name: VAULT })).not.toBeChecked();
 	await expect(b.getByTestId('export-panel')).toContainText(
@@ -264,7 +265,7 @@ test('with exports blocked, a member cannot pick the org vault and the CSV holds
 
 	// The owner still exports the org vault.
 	await begin(a);
-	await link(a, 'Export and import').click();
+	await openPage(a, 'Export and import');
 	await expect(a.getByRole('checkbox', { name: VAULT })).toBeEnabled();
 	await expect(a.getByRole('checkbox', { name: VAULT })).toBeChecked();
 });

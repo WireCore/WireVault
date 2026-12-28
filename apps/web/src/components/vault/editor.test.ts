@@ -61,6 +61,9 @@ vi.mock('@wirecore/wirelayer-vue', async (original) => ({
 }));
 
 import { FileUpload } from '@wirecore/wirelayer-vue';
+const icons = vi.hoisted(() => ({ vaultIcon: vi.fn() }));
+vi.mock('../../lib/vaultIcon', () => icons);
+
 import ItemEditor from './ItemEditor.vue';
 import FieldView from './FieldView.vue';
 import ItemFields from '@wirevault/ui/ItemFields.vue';
@@ -245,6 +248,53 @@ test('new login item shows template fields and saves via sealItem with a UUIDv7 
 		sealed.sections[0].fields.find((f) => f.id === 'username')?.value
 	).toBe('alice');
 	expect(w.emitted('saved')).toHaveLength(1);
+});
+
+test('a picture of the entry is chosen, saved inside it and removed again', async () => {
+	const png = 'data:image/png;base64,AAAA';
+	const w = await newEditor();
+	await id(w, 'title').setValue('Example');
+	const choose = async () => {
+		const input = id(w, 'item-icon-file');
+		Object.defineProperty(input.element, 'files', {
+			value: [new File(['x'], 'p.png')],
+			configurable: true,
+		});
+		await input.trigger('change');
+		await flushPromises();
+	};
+	icons.vaultIcon.mockRejectedValueOnce(new Error('no image'));
+	await choose();
+	expect(id(w, 'form-error').text()).toBe(en.vault.iconUnreadable);
+	expect(has(w, 'item-icon-remove')).toBe(false);
+	icons.vaultIcon.mockResolvedValue(png);
+	await choose();
+	await click(w, 'item-icon-remove');
+	expect(has(w, 'item-icon-remove')).toBe(false);
+	await choose();
+	await click(w, 'save');
+	expect((crypto.sealItem.mock.calls[0][3] as ItemJs).icon).toBe(png);
+});
+
+test('a generated key shows its public and, once revealed, its private part', async () => {
+	const w = await newEditor('sshKey');
+	crypto.generateSshKey.mockResolvedValue({
+		algorithm: 'ssh-ed25519',
+		comment: 'c',
+		publicOpenssh: 'ssh-ed25519 BBBB c',
+		fingerprintSha256: 'SHA256:gen',
+		privateOpenssh: 'PRIVATE',
+		securityKey: false,
+		sourceFormat: 'openSsh',
+	});
+	await generateKey(w);
+	expect(id(w, 'field-ssh-keyType').text()).toContain('ssh-ed25519');
+	expect(id(w, 'field-ssh-fingerprint').text()).toContain('SHA256:gen');
+	expect(id(w, 'field-ssh-publicKey').text()).toContain('ssh-ed25519 BBBB c');
+	const secret = id(w, 'field-ssh-privateKey');
+	expect(secret.text()).not.toContain('PRIVATE');
+	await secret.get(`button[aria-label="${en.vault.show}"]`).trigger('click');
+	expect(secret.text()).toContain('PRIVATE');
 });
 
 test('a multi-line secret is a text area that keeps its line breaks', async () => {

@@ -140,6 +140,13 @@ const click = async (sel: string) => {
 	q(sel)!.click();
 	await flushPromises();
 };
+const openHistory = async () => {
+	await click('[data-testid=item-more]');
+	qa('[role=menuitem]')
+		.find((e) => e.textContent.includes(en.organize.history))!
+		.click();
+	await flushPromises();
+};
 const trashOffered = async () => {
 	const more = q('[data-testid=item-more]');
 	if (!more) return false;
@@ -372,7 +379,7 @@ test.each([
 		expect(await trashOffered()).toBe(writes);
 		// Readers may still look at the history, but not restore from it.
 		vi.spyOn(useItemsStore(), 'history').mockResolvedValue([]);
-		await click('[data-testid=history]');
+		await openHistory();
 		expect(q('[data-testid=history-restore]') !== null).toBe(writes);
 		expect(await menuValues()).toEqual(
 			manages

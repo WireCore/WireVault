@@ -11,6 +11,8 @@
 	import type { FieldJs } from '@wirevault/core-wasm';
 	import TotpCode from './TotpCode.vue';
 
+	defineOptions({ name: 'FieldView' });
+
 	type SshKey = {
 		privateKey: string | null;
 		publicKey: string;
@@ -50,7 +52,29 @@
 			return '';
 		}
 	});
-	const ssh = computed(() => props.field.value as SshKey);
+	const ssh = computed(() => (props.field.value ?? {}) as Partial<SshKey>);
+	const sshParts = computed(() =>
+		(
+			[
+				['keyType', 'text', t('vault.sshType')],
+				['fingerprint', 'text', t('vault.sshFingerprint')],
+				['publicKey', 'text', t('vault.sshPublic')],
+				['privateKey', 'concealed', t('vault.sshPrivate')],
+				['certificate', 'text', t('vault.sshCertificate')],
+			] as const
+		)
+			.filter(([key]) => ssh.value[key])
+			.map(([key, type, name]) => ({
+				field: {
+					id: `${props.field.id}-${key}`,
+					type,
+					role: null,
+					label: null,
+					value: ssh.value[key],
+				} satisfies FieldJs,
+				label: name,
+			}))
+	);
 	// Never the private key.
 	const passkey = computed(
 		() =>
@@ -88,11 +112,10 @@
 			'totp',
 			'boolean',
 			'address',
-			'sshKey',
 			'passkey',
 		].includes(props.field.type)
 	);
-	// One value: a click anywhere on the row copies it. Keys, a passkey and
+	// One value: a click anywhere on the row copies it. A passkey and
 	// yes/no have several values or none.
 	const copyable = computed(() =>
 		props.field.type === 'address'
@@ -119,7 +142,36 @@
 </script>
 
 <template>
+	<!-- A key: each part a row like any other field. -->
 	<div
+		v-if="field.type === 'sshKey'"
+		:data-testid="`field-${field.id}`"
+		role="group"
+		:aria-label="label"
+		class="divide-y divide-line"
+	>
+		<p v-if="field.label" class="px-4 py-2 text-sm font-semibold">
+			{{ label }}
+		</p>
+		<FieldView
+			v-for="part in sshParts"
+			:key="part.field.id"
+			:field="part.field"
+			:label="part.label"
+			@copied="emit('copied')"
+		/>
+		<div
+			v-if="ssh.certificate && $slots['ssh-certificate']"
+			class="px-4 py-2"
+		>
+			<slot name="ssh-certificate" :ssh="ssh as SshKey" />
+		</div>
+		<div v-if="$slots['ssh-export']" class="px-4 py-3">
+			<slot name="ssh-export" :ssh="ssh as SshKey" />
+		</div>
+	</div>
+	<div
+		v-else
 		:data-testid="`field-${field.id}`"
 		class="group flex min-w-0 items-center gap-2 px-4 py-2"
 		:class="copyable && 'cursor-pointer transition-colors hover:bg-line/60'"
@@ -131,61 +183,6 @@
 				t('health.leakNotice', { count: leak }, leak)
 			}}</Alert>
 			<p v-if="!known">{{ t('vault.unsupportedField') }}</p>
-
-			<template v-else-if="field.type === 'sshKey'">
-				<template v-if="ssh">
-					<span>{{ t('vault.sshType') }}: {{ ssh.keyType }}</span>
-					<span class="break-all"
-						>{{ t('vault.sshFingerprint') }}:
-						{{ ssh.fingerprint }}</span
-					>
-					<CopyButton
-						:value="ssh.publicKey"
-						show-value
-						:label="copyLabel(t('vault.sshPublic'))"
-						@click="emit('copied')"
-					/>
-					<template v-if="ssh.certificate">
-						<span class="text-xs text-muted">{{
-							t('vault.sshCertificate')
-						}}</span>
-						<CopyButton
-							:value="ssh.certificate"
-							show-value
-							:label="copyLabel(t('vault.sshCertificate'))"
-							data-testid="ssh-certificate"
-							@click="emit('copied')"
-						/>
-						<slot name="ssh-certificate" :ssh="ssh" />
-					</template>
-					<slot name="ssh-export" :ssh="ssh" />
-					<div v-if="ssh.privateKey" class="flex flex-col gap-1">
-						<span class="text-xs text-muted">{{
-							t('vault.sshPrivate')
-						}}</span>
-						<pre
-							v-if="revealed"
-							class="break-all whitespace-pre-wrap"
-							>{{ ssh.privateKey }}</pre>
-						<span v-else>••••••••</span>
-						<div class="flex gap-2">
-							<IconButton
-								variant="text"
-								:icon="revealed ? EyeOff : Eye"
-								:label="
-									revealed ? t('vault.hide') : t('vault.show')
-								"
-								@click="revealed = !revealed"
-							/>
-							<CopyButton
-								:value="ssh.privateKey"
-								:label="copyLabel(t('vault.sshPrivate'))"
-								@click="emit('copied')"
-							/>
-						</div>
-					</div>
-				</template>
-			</template>
 
 			<template v-else-if="field.type === 'passkey'">
 				<span>{{ t('vault.passkeyRp') }}: {{ passkey.rpId }}</span>

@@ -140,7 +140,9 @@ test('the admin makes an org vault with a login and an SSH key in the web app', 
 	await save(a);
 	await newItem(a, 'sshKey', KEY);
 	await generateSshKey(a);
-	await expect(a.getByText(/Fingerprint: SHA256:/)).toBeVisible();
+	await expect(a.getByTestId('field-ssh-fingerprint')).toContainText(
+		'SHA256:'
+	);
 	await save(a);
 });
 

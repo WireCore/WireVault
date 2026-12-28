@@ -92,8 +92,6 @@
 		"filterBy": "Filtern",
 		"filterClear": "Filter entfernen",
 		"sectionTypes": "Typen",
-		"sectionFolders": "Ordner",
-		"foldersInfo": "Ordner gliedern einen Tresor. Alle mit Zugriff auf den Tresor sehen dieselben Ordner.",
 		"openFolders": "Ordner in „{name}“",
 		"sectionTags": "Tags",
 		"navLabel": "Tresor",
@@ -171,6 +169,7 @@
 	},
 	"itemShare": {
 		"button": "Eintrag teilen",
+		"people": "Mit niemandem geteilt | Mit {n} Person geteilt | Mit {n} Personen geteilt",
 		"title": "{name} teilen",
 		"none": "Dieser Eintrag ist mit niemandem geteilt.",
 		"nobody": "Es gibt niemanden sonst, mit dem du ihn teilen kannst.",
@@ -387,6 +386,9 @@
 		"body": "Deine Daten sind sicher, es fehlt nur die Verbindung. Die Desktop-App öffnet deinen Tresor auch ohne Server."
 	},
 	"editor": {
+		"icon": "Icon",
+		"iconChoose": "Eigenes Icon wählen",
+		"iconRemove": "Icon entfernen",
 		"title": "Titel",
 		"fieldName": "Feldname",
 		"fieldValue": "Wert",
@@ -1441,6 +1443,9 @@
 		}
 	},
 	"layout": {
+		"security": "Sicherheit",
+		"manage": "Verwaltung",
+		"instance": "Instanz",
 		"add": "Hinzufügen",
 		"whatAre": "Was sind {name}?",
 		"search": "Tresor durchsuchen",

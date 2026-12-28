@@ -466,9 +466,6 @@ test('nested collections, and what a reader sees of the folders of an organisati
 	await expect(page.getByText('Delete this folder?')).toBeVisible();
 	await shot(page, 'folder-delete', { size: WIDE });
 	await page.getByRole('button', { name: 'Cancel' }).click();
-	await page.getByTestId('folders-info').click();
-	await shot(page, 'folders-info', { size: WIDE, locales: ['de'] });
-	await page.keyboard.press('Escape');
 	await page.getByTestId('collections-info').click();
 	await shot(page, 'collections-info', { size: WIDE, locales: ['de'] });
 	await page.keyboard.press('Escape');

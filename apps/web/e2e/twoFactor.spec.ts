@@ -16,6 +16,7 @@ import {
 	watchCsp,
 	signOutViaMenu,
 	link,
+	openPage,
 } from './helpers';
 
 // Two-factor sign-in end to end. The passkey flow (Chromium only, virtual
@@ -80,7 +81,7 @@ test('admin turns on TOTP in the settings and gets 10 backup codes', async () =>
 	await submitCredentials(page, ADMIN, 'Create account');
 	await setMasterPassword(page, MASTER_PASSWORD);
 	await readCodesAndContinue(page);
-	await page.getByRole('link', { name: 'Settings' }).click();
+	await openPage(page, 'Settings');
 	const done = await enableTotp(page, 'Login-Pw!4f7Qz9Lm2Xv');
 	secret = done.key;
 	backupCodes = done.codes;
@@ -129,7 +130,7 @@ test('sign in with a backup code; it works once', async ({ browser }) => {
 test('required 2FA: admin turns it on, a new account is led to the setup and locked out of the API until done', async ({
 	browser,
 }) => {
-	await page.getByRole('link', { name: 'Administration' }).click();
+	await openPage(page, 'Instance');
 	// The visible label takes the click, the input itself is covered.
 	await page.getByText('Require two-factor sign-in for everyone').click();
 	await expect(
@@ -169,7 +170,7 @@ test('required 2FA: admin turns it on, a new account is led to the setup and loc
 test('admin resets the 2FA of the account; its sessions end', async () => {
 	// Reload the list: the guest turned TOTP on after the admin loaded it.
 	await link(page, 'All items').click();
-	await link(page, 'Administration').click();
+	await openPage(page, 'Instance');
 	const guestRow = page.getByRole('row', { name: GUEST });
 	await expect(guestRow.getByTestId('two-factor')).toHaveText('on');
 	await guestRow.getByRole('button', { name: 'Reset 2FA' }).click();

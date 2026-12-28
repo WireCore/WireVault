@@ -1,3 +1,4 @@
+import { itemIcon } from '@wirevault/client/lib/imageData';
 import type { FieldJs, ItemJs } from '@wirevault/core-wasm';
 import type { DataScope } from '@wirevault/client/stores/data';
 import { fieldsOf, fold, str, subtitle } from '@wirevault/ui/itemText';
@@ -158,7 +159,7 @@ export type FieldDiff = {
 /// Every field of an older `version` against the `current` item, per field
 /// id: `added` is only in the version, `removed` only in the current item.
 /// A field is `changed` if its value, label, type or section differs. The
-/// title counts as a field with the id `title`.
+/// title counts as a field with the id `title`, the picture as `icon`.
 export function diffItems(version: ItemJs, current: ItemJs): FieldDiff[] {
 	const index = (item: ItemJs) =>
 		new Map<string, { field: FieldJs; section: string }>([
@@ -175,6 +176,23 @@ export function diffItems(version: ItemJs, current: ItemJs): FieldDiff[] {
 					section: '',
 				},
 			],
+			...(itemIcon(item)
+				? [
+						[
+							'icon',
+							{
+								field: {
+									id: 'icon',
+									type: 'icon',
+									role: null,
+									label: null,
+									value: itemIcon(item),
+								},
+								section: '',
+							},
+						] as const,
+					]
+				: []),
 			...item.sections.flatMap((s) =>
 				s.fields.map(
 					(field) =>

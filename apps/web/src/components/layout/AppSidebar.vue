@@ -1,5 +1,11 @@
 <script setup lang="ts">
-	import { computed, watch } from 'vue';
+	import {
+		computed,
+		ref,
+		useTemplateRef,
+		watch,
+		type ComponentPublicInstance,
+	} from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		RouterLink,
@@ -8,21 +14,17 @@
 		type RouteLocationRaw,
 	} from 'vue-router';
 	import {
-		Copy,
-		ArrowLeftRight,
 		Building2,
 		ChevronRight,
 		Folder as FolderIcon,
 		KeyRound,
 		Layers,
-		LifeBuoy,
 		Lock,
 		Library,
 		Plus,
 		Send,
 		Settings,
 		ShieldCheck,
-		ShieldUser,
 		Star,
 		Trash2,
 		Users,
@@ -134,31 +136,32 @@
 		return { items, filters };
 	});
 
-	// The pages below the vault: those of the boards first, then the ones
-	// without (duplicates, transfer, administration).
+	// The pages below the vault: the everyday tools, the rest in two groups.
+	// The settings are in the account menu.
 	const pageItems = computed<SidebarNavItem[]>(() => [
-		{ label: t('health.nav'), to: { name: 'health' }, icon: ShieldCheck },
+		// Paths: routers without the page (tests) only warn.
 		{ label: t('generatorPage.nav'), to: '/generator', icon: KeyRound },
 		{ label: t('send.nav'), to: { name: 'sends' }, icon: Send },
-		// Paths: routers without the page (tests) only warn.
-		{ label: t('orgs.nav'), to: '/orgs', icon: Building2 },
-		{ label: t('emergency.nav'), to: '/emergency', icon: LifeBuoy },
-		{ label: t('duplicates.nav'), to: '/duplicates', icon: Copy },
 		{
-			label: t('transfer.nav'),
-			to: { name: 'transfer' },
-			icon: ArrowLeftRight,
+			label: t('layout.security'),
+			icon: ShieldCheck,
+			children: [
+				{ label: t('health.nav'), to: { name: 'health' } },
+				{ label: t('duplicates.nav'), to: '/duplicates' },
+				{ label: t('emergency.nav'), to: '/emergency' },
+			],
 		},
-		{ label: t('home.settings'), to: { name: 'settings' }, icon: Settings },
-		...(admin.value
-			? [
-					{
-						label: t('home.admin'),
-						to: { name: 'admin' },
-						icon: ShieldUser,
-					},
-				]
-			: []),
+		{
+			label: t('layout.manage'),
+			icon: Settings,
+			children: [
+				{ label: t('orgs.nav'), to: '/orgs' },
+				{ label: t('transfer.nav'), to: { name: 'transfer' } },
+				...(admin.value
+					? [{ label: t('layout.instance'), to: { name: 'admin' } }]
+					: []),
+			],
+		},
 	]);
 	// The page or one below it (`/orgs/:id` under Organisations).
 	function currentPage(item: SidebarNavItem) {
@@ -166,6 +169,20 @@
 		const path = router.resolve(item.to as RouteLocationRaw).path;
 		return route.path === path || route.path.startsWith(`${path}/`);
 	}
+
+	// SidebarNav opens the group of the current page only when it is first
+	// shown: start it over if the page lies in a closed one.
+	const pagesNav = useTemplateRef<ComponentPublicInstance>('pagesNav');
+	const pagesKey = ref(0);
+	watch(
+		() => route.path,
+		() => {
+			const nav = pagesNav.value?.$el as Element | undefined;
+			if (nav?.querySelector('[data-state=closed] [aria-current=page]'))
+				pagesKey.value++;
+		},
+		{ flush: 'post' }
+	);
 
 	// What the list shows per vault and folder, in one go: never per row.
 	const live = computed(() =>
@@ -325,7 +342,7 @@
 	];
 	// The same hover for the links of a SidebarNav (not its logo).
 	const links =
-		'[&_li_a:not([aria-current=page])]:transition-colors [&_li_a:not([aria-current=page])]:hover:bg-line/60';
+		'[&_li_a:not([aria-current=page])]:transition-colors [&_li_a:not([aria-current=page])]:hover:bg-line/60 [&_li_li_a]:ps-9.5';
 </script>
 
 <template>
@@ -362,13 +379,6 @@
 				<h2 class="text-xs font-semibold text-muted">
 					{{ t('vault.sectionVaults') }}
 				</h2>
-				<InfoButton
-					:title="
-						t('layout.whatAre', { name: t('vault.sectionFolders') })
-					"
-					:text="t('vault.foldersInfo')"
-					data-testid="folders-info"
-				/>
 			</div>
 			<div
 				v-for="group in groups"
@@ -614,6 +624,8 @@
 			</div>
 		</section>
 		<SidebarNav
+			ref="pagesNav"
+			:key="pagesKey"
 			class="mt-auto border-t border-line pt-2"
 			:class="links"
 			:items="pageItems"

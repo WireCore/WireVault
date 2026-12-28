@@ -4,6 +4,7 @@
 	import { RouterLink } from 'vue-router';
 	import { Button } from '@wirecore/wirelayer-vue';
 	import { useItemsStore } from '@wirevault/client/stores/items';
+	import { itemIcon } from '@wirevault/client/lib/imageData';
 	import ItemAvatar from '../vault/ItemAvatar.vue';
 
 	// One finding of the security report (boards Sicherheit): tile, title and
@@ -24,7 +25,11 @@
 	<li
 		class="flex flex-wrap items-center gap-3 border-b border-line py-2.5 last:border-b-0"
 	>
-		<ItemAvatar :type="entry?.item.type ?? 'login'" :title="title" />
+		<ItemAvatar
+			:type="entry?.item.type ?? 'login'"
+			:title="title"
+			:icon="entry && itemIcon(entry.item)"
+		/>
 		<div class="flex min-w-0 flex-1 flex-col">
 			<span class="truncate font-semibold" :title="title">{{
 				title

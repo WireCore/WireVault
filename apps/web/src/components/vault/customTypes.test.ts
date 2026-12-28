@@ -186,6 +186,13 @@ const click = async (sel: string) => {
 	q(sel)!.click();
 	await flushPromises();
 };
+const openHistory = async () => {
+	await click('[data-testid=item-more]');
+	qa('[role=menuitem]')
+		.find((e) => e.textContent.includes(en.organize.history))!
+		.click();
+	await flushPromises();
+};
 const choose = async (sel: string, value: string) => {
 	const select = q<HTMLSelectElement>(sel)!;
 	select.value = value;
@@ -663,7 +670,7 @@ test('history dialog labels custom fields', async () => {
 		},
 	]);
 	await mountVault(`/items/${id}`);
-	await click('[data-testid=history]');
+	await openHistory();
 	await click('[data-testid=history-version]');
 	const row = q('[data-testid=diff-host]')!;
 	expect(row.dataset.kind).toBe('changed');
@@ -693,7 +700,7 @@ test('history labels a version by its own type, not the current one', async () =
 		},
 	]);
 	await mountVault(`/items/${id}`);
-	await click('[data-testid=history]');
+	await openHistory();
 	await click('[data-testid=history-version][data-revision="2"]');
 	// Its template still exists: the template's label.
 	expect(q('[data-testid=diff-host]')!.textContent).toContain('Host');

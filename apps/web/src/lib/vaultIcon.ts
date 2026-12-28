@@ -2,8 +2,8 @@ import { MAX_IMAGE } from '@wirevault/client/lib/imageData';
 
 const SIZE = 96;
 
-/// The middle square of an image file as a small data URL for a vault's
-/// picture. Rejects for a file the browser cannot read as an image.
+/// The middle square of an image file as a small data URL: the picture
+/// of a vault or an entry. Rejects for a file the browser cannot read as an image.
 export async function vaultIcon(file: Blob): Promise<string> {
 	const bitmap = await createImageBitmap(file);
 	try {

@@ -10,6 +10,7 @@
 	} from '@wirevault/client/stores/items';
 	import { subtitle } from './model';
 	import { DRAG_TYPE, nextSelection } from './selection';
+	import { itemIcon } from '@wirevault/client/lib/imageData';
 	import ItemAvatar from './ItemAvatar.vue';
 	import SharedOrigin from './SharedOrigin.vue';
 
@@ -179,6 +180,7 @@
 				<ItemAvatar
 					:type="entry.item.type"
 					:title="entry.item.title"
+					:icon="itemIcon(entry.item)"
 					:class="
 						picked &&
 						(boxes

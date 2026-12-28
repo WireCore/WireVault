@@ -698,7 +698,7 @@ test('history shows versions newest first and restoring creates a new revision',
 		.mockResolvedValue({} as never);
 	const id = put(currentItem());
 	await mountVault(`/items/${id}`);
-	await click('[data-testid=history]');
+	await more(en.organize.history);
 	expect(history).toHaveBeenCalledWith(id);
 	const rows = qa('[data-testid=history-version]');
 	expect(rows.map((r) => r.dataset.revision)).toEqual(['2', '1']);
@@ -714,7 +714,7 @@ test('history diff marks changed, added and removed fields', async () => {
 	vi.spyOn(items, 'history').mockResolvedValue(versions());
 	const id = put(currentItem());
 	await mountVault(`/items/${id}`);
-	await click('[data-testid=history]');
+	await more(en.organize.history);
 	qa('[data-testid=history-version]')[0].click();
 	await flushPromises();
 	const kind = (field: string) =>
@@ -767,7 +767,7 @@ test('history never shows the private key of a passkey, not even revealed', asyn
 	]);
 	const id = put(item('login', 'Bank', fields(2)));
 	await mountVault(`/items/${id}`);
-	await click('[data-testid=history]');
+	await more(en.organize.history);
 	qa('[data-testid=history-version]')[0].click();
 	await flushPromises();
 	const row = q('[data-testid=diff-pk]') as HTMLElement;
@@ -784,7 +784,7 @@ test('locking drops the decrypted history from the screen', async () => {
 	vi.spyOn(items, 'history').mockResolvedValue(versions());
 	const id = put(currentItem());
 	await mountVault(`/items/${id}`);
-	await click('[data-testid=history]');
+	await more(en.organize.history);
 	qa('[data-testid=history-version]')[0].click();
 	await flushPromises();
 	await click('[data-testid=diff-password] [data-testid=diff-reveal]');
@@ -813,7 +813,7 @@ test('history version view names the unchanged fields; a label-only change shows
 		])
 	);
 	await mountVault(`/items/${id}`);
-	await click('[data-testid=history]');
+	await more(en.organize.history);
 	qa('[data-testid=history-version]')[0].click();
 	await flushPromises();
 	const row = (f: string) => q(`[data-testid=diff-${f}]`) as HTMLElement;

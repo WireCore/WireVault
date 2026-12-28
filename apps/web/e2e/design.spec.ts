@@ -23,6 +23,8 @@ import {
 	privateVault,
 	treeNode,
 	vaultMenu,
+	openPage,
+	openHistory,
 } from './helpers';
 
 // Screenshots for Phase 7: one per board of docs/design/boards.md that the
@@ -202,12 +204,12 @@ test('setup, keys and the empty vault', async () => {
 	await page.route('**/api/v1/breach/range/*', (route) =>
 		route.fulfill({ status: 200, contentType: 'text/plain', body: '' })
 	);
-	await navLink('Sicherheitsbericht').click();
+	await openPage(page, 'Sicherheitsbericht');
 	await expect(page.getByTestId('health-clean')).toBeVisible();
 	await expect(page.getByTestId('health-unchecked')).toHaveCount(0);
 	await boardShot('Sicherheit-gut');
 	await page.unroute('**/api/v1/breach/range/*');
-	await navLink('Duplikate').click();
+	await openPage(page, 'Duplikate');
 	await expect(page.getByTestId('duplicate-group')).toBeVisible();
 	await boardShot('Duplikate');
 	await navLink('Alle Einträge').click();
@@ -215,7 +217,7 @@ test('setup, keys and the empty vault', async () => {
 });
 
 test('import, then the vault with items of every imported type', async () => {
-	await navLink('Export und Import').click();
+	await openPage(page, 'Export und Import');
 	await expect(page.getByTestId('export-panel')).toBeVisible();
 	await boardShot('Import');
 	await page
@@ -323,7 +325,7 @@ test('new entries, the editor, history and the key export', async () => {
 	await page.getByRole('button', { name: 'Weiter bearbeiten' }).click();
 	await page.getByTestId('save').click();
 	await expect(page.getByTestId('item-detail')).toBeVisible();
-	await page.getByTestId('history').click();
+	await openHistory(page);
 	await page.getByTestId('history-version').first().click();
 	await expect(page.getByTestId('history-restore')).toBeEnabled();
 	await boardShot('Verlauf');
@@ -336,7 +338,7 @@ test('new entries, the editor, history and the key export', async () => {
 	await page.keyboard.press('Escape');
 
 	// Own types live in the settings.
-	await navLink('Einstellungen').click();
+	await openPage(page, 'Einstellungen');
 	await navLink('Eigene Typen').click();
 	await page.getByTestId('template-new').click();
 	await page.getByTestId('template-name').fill('Netzwerkgerät');
@@ -555,9 +557,9 @@ test('the pages of the sidebar', async () => {
 		['Send', 'Send-leer'],
 		['Notfallzugriff', 'Notfallzugriff-leer'],
 		['Einstellungen', 'Einstellungen'],
-		['Verwaltung', 'Verwaltung'],
+		['Instanz', 'Verwaltung'],
 	]) {
-		await navLink(link).click();
+		await openPage(page, link);
 		await expect(page).not.toHaveURL(/\/$/);
 		await page.waitForLoadState('networkidle');
 		// The report fills in while it checks.
@@ -585,7 +587,7 @@ test('the pages of the sidebar', async () => {
 // invitation, teams, policies with service account and provisioner, audit,
 // the join page of the invitation, and the 360 px checks.
 test('organisations: list, members, teams, policies, audit, invitation', async () => {
-	await navLink('Organisationen').click();
+	await openPage(page, 'Organisationen');
 	await page.getByTestId('org-new').click();
 	await expect(page.getByRole('dialog')).toBeVisible();
 	await boardShot('Org-anlegen');
@@ -676,7 +678,7 @@ test('organisations: list, members, teams, policies, audit, invitation', async (
 	await page.keyboard.press('Escape');
 	await page.setViewportSize({ width: 1440, height: 900 });
 
-	await navLink('Organisationen').click();
+	await openPage(page, 'Organisationen');
 	await expect(page.getByTestId(/^org-/).first()).toBeVisible();
 	await boardShot('Organisationen');
 	await navLink('Alle Einträge').click();
@@ -941,7 +943,7 @@ test('two-factor: setup, second step and backup code', async () => {
 	await page.goto('/');
 	await unlock(MASTER_PASSWORD);
 	await vaultLoaded(page);
-	await navLink('Einstellungen').click();
+	await openPage(page, 'Einstellungen');
 	const section = page.getByTestId('two-factor');
 	await section
 		.getByRole('button', { name: 'Einschalten', exact: true })

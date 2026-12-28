@@ -276,7 +276,12 @@ test('a reader gets no "assign" entry for collections they cannot show or change
 	const unassigned = put('Core', 'v4');
 	useItemsStore().records.delete('c1');
 	await mountVault(`/items/${unassigned}`);
-	expect(q('[data-testid=item-more]')).toBeNull();
+	await click('[data-testid=item-more]');
+	expect(
+		[...document.body.querySelectorAll('[role=menuitem]')].map((e) =>
+			e.textContent.trim()
+		)
+	).toEqual([en.organize.history]);
 });
 
 test('org collections are created, renamed and deleted by owners and admins only', async () => {

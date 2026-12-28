@@ -20,6 +20,8 @@ import {
 	unlock,
 	watchCsp,
 	signOutViaMenu,
+	openGroup,
+	openPage,
 } from './helpers';
 
 // The tests build on each other (one instance, one admin) and run once per
@@ -57,9 +59,8 @@ test('first account becomes admin, sets a master password, saves recovery codes 
 	await page.getByTestId('account-menu').click();
 	await expect(page.getByText(`Signed in as ${ADMIN}`)).toBeVisible();
 	await page.keyboard.press('Escape');
-	await expect(
-		page.getByRole('link', { name: 'Administration' })
-	).toBeVisible();
+	await openGroup(page, /^Manage$/);
+	await expect(page.getByRole('link', { name: 'Instance' })).toBeVisible();
 	await shot(page, 'home');
 });
 
@@ -80,7 +81,7 @@ test('reload locks; unlock with master password works; wrong password shows an e
 	await unlock(page, MASTER_PASSWORD);
 	await expect(page).toHaveURL(/\/$/);
 
-	await page.getByRole('link', { name: 'Settings' }).click();
+	await openPage(page, 'Settings');
 	await page.getByRole('link', { name: 'Master password' }).click();
 	await expect(page.getByTestId('master-form')).toBeVisible();
 	await shot(page, 'settings');
@@ -92,7 +93,7 @@ test('admin invites a second user who registers via the link and cannot open /ad
 }) => {
 	await signIn(page, ADMIN);
 	await unlock(page, MASTER_PASSWORD);
-	await page.getByRole('link', { name: 'Administration' }).click();
+	await openPage(page, 'Instance');
 	await page.getByTestId('invite-form').getByRole('button').click();
 	const link = (
 		await page.getByText(/\/register\?invite=/).innerText()
@@ -112,16 +113,18 @@ test('admin invites a second user who registers via the link and cannot open /ad
 	await guest.goto('/admin');
 	await unlock(guest, MASTER_PASSWORD);
 	await expect(guest).toHaveURL(/\/$/);
+	await openGroup(guest, /^Manage$/);
 	await expect(
-		guest.getByRole('link', { name: 'Administration' })
-	).toHaveCount(0);
+		guest.getByRole('link', { name: 'Organisations' })
+	).toBeVisible();
+	await expect(guest.getByRole('link', { name: 'Instance' })).toHaveCount(0);
 	expect(guestCsp).toEqual([]);
 	await context.close();
 
 	// The admin sees both accounts, both with keys.
 	await page.reload();
 	await unlock(page, MASTER_PASSWORD);
-	await page.getByRole('link', { name: 'Administration' }).click();
+	await openPage(page, 'Instance');
 	await expect(page.getByTestId('has-keys')).toHaveText(['Yes', 'Yes']);
 });
 
@@ -178,7 +181,7 @@ test('two-factor sign-in: set up with QR and secret, sign in with the code, turn
 }) => {
 	await signIn(page, ADMIN);
 	await unlock(page, NEW_MASTER_PASSWORD);
-	await page.getByRole('link', { name: 'Settings' }).click();
+	await openPage(page, 'Settings');
 	const section = page.getByTestId('two-factor');
 	await section.getByRole('button', { name: 'Turn on', exact: true }).click();
 	await section.getByLabel('Login password').fill(LOGIN_PASSWORD);
@@ -211,7 +214,7 @@ test('two-factor sign-in: set up with QR and secret, sign in with the code, turn
 	await page.getByRole('button', { name: 'Verify' }).click();
 	await expect(page).toHaveURL(/\/unlock$/);
 	await unlock(page, NEW_MASTER_PASSWORD);
-	await page.getByRole('link', { name: 'Settings' }).click();
+	await openPage(page, 'Settings');
 	await section.getByRole('button', { name: 'Turn off' }).click();
 	await section.getByLabel('Login password').fill(LOGIN_PASSWORD);
 	await section.getByRole('button', { name: 'Confirm' }).click();
@@ -244,7 +247,7 @@ test('passkey: add, sign in without a password, delete', async ({
 	});
 	await signIn(page, ADMIN);
 	await unlock(page, NEW_MASTER_PASSWORD);
-	await page.getByRole('link', { name: 'Settings' }).click();
+	await openPage(page, 'Settings');
 	const section = page.getByTestId('passkeys');
 	await section.getByLabel('Name of the passkey').fill('E2E key');
 	await section.getByRole('button', { name: 'Add passkey' }).click();
@@ -263,7 +266,7 @@ test('passkey: add, sign in without a password, delete', async ({
 	await page.getByRole('button', { name: 'Sign in with a passkey' }).click();
 	await expect(page).toHaveURL(/\/unlock$/);
 	await unlock(page, NEW_MASTER_PASSWORD);
-	await page.getByRole('link', { name: 'Settings' }).click();
+	await openPage(page, 'Settings');
 	await section.getByRole('button', { name: 'Delete' }).click();
 	await page
 		.getByRole('button', { name: 'Delete', exact: true })
@@ -277,13 +280,10 @@ test('no CSP violation during the whole flow', async ({ page, csp }) => {
 	await signIn(page, ADMIN);
 	await unlock(page, NEW_MASTER_PASSWORD);
 	// Client-side navigation: a full page load would lock the vault again.
-	await page.getByRole('link', { name: 'Settings' }).click();
+	await openPage(page, 'Settings');
 	await page.getByRole('link', { name: 'Master password' }).click();
 	await expect(page.getByTestId('master-form')).toBeVisible();
-	await page
-		.getByRole('link', { name: 'Administration', exact: true })
-		.first()
-		.click();
+	await openPage(page, 'Instance');
 	await expect(page.getByTestId('invite-form')).toBeVisible();
 	expect(csp).toEqual([]);
 

@@ -27,6 +27,8 @@ import {
 	openFolders,
 	privateVault,
 	treeNode,
+	openPage,
+	openHistory,
 } from './helpers';
 
 // Export from one account, import into a fresh one, and the other formats.
@@ -83,7 +85,7 @@ async function again(page: Page) {
 }
 
 async function toTransfer(page: Page) {
-	await link(page, 'Export and import').click();
+	await openPage(page, 'Export and import');
 	await expect(page.getByTestId('export-panel')).toBeVisible();
 }
 
@@ -166,7 +168,7 @@ test('encrypted export holds items, trash, history, folder, tag and favorite', a
 	await admin.getByTestId('edit').click();
 	await admin.getByTestId('value-username').fill(USER_2);
 	await save(admin);
-	await admin.getByTestId('history').click();
+	await openHistory(admin);
 	await expect(admin.getByTestId('history-version')).toHaveCount(1);
 	await admin.keyboard.press('Escape');
 	await privateVault(admin).click();
@@ -230,7 +232,7 @@ test('CSV export warns first and is Bitwarden-shaped', async () => {
 
 test('import the encrypted export into a fresh account: everything is the same', async () => {
 	await link(admin, 'All items').click();
-	await admin.getByRole('link', { name: 'Administration' }).click();
+	await openPage(admin, 'Instance');
 	await admin.getByTestId('invite-form').getByRole('button').click();
 	const invite = (
 		await admin.getByText(/\/register\?invite=/).innerText()
@@ -260,7 +262,7 @@ test('import the encrypted export into a fresh account: everything is the same',
 		'aria-pressed',
 		'true'
 	);
-	await guest.getByTestId('history').click();
+	await openHistory(guest);
 	await expect(guest.getByTestId('history-version')).toHaveCount(1);
 	await guest.keyboard.press('Escape');
 
@@ -405,7 +407,9 @@ test('SSH key: export as PPK v3 with a passphrase and upload it again', async ()
 	await begin(guest);
 	await newItem(guest, 'sshKey', 'Ssh-Export-Marker');
 	await generateSshKey(guest);
-	await expect(guest.getByText(/Fingerprint: SHA256:/)).toBeVisible();
+	await expect(guest.getByTestId('field-ssh-fingerprint')).toContainText(
+		'SHA256:'
+	);
 	await save(guest);
 	const fingerprint = /SHA256:\S+/.exec(
 		await guest.getByTestId('field-key').innerText()
@@ -428,10 +432,15 @@ test('SSH key: export as PPK v3 with a passphrase and upload it again', async ()
 	expect(text).toContain('Encryption: aes256-cbc');
 
 	await newItem(guest, 'sshKey', 'Ssh-Reimport-Marker');
-	await guest.locator('input[type=file]').setInputFiles(await file.path());
+	await guest
+		.getByTestId('ssh-file')
+		.locator('input[type=file]')
+		.setInputFiles(await file.path());
 	await guest.getByTestId('ssh-passphrase').fill(PPK_PASSPHRASE);
 	await guest.getByTestId('ssh-import').click();
-	await expect(guest.getByText(`Fingerprint: ${fingerprint}`)).toBeVisible();
+	await expect(guest.getByTestId('field-ssh-fingerprint')).toContainText(
+		fingerprint
+	);
 });
 
 test('zero knowledge: no marker of the export, the import or the SSH key reaches the database', async () => {

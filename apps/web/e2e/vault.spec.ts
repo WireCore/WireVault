@@ -23,6 +23,8 @@ import {
 	newFolder,
 	privateVault,
 	treeNode,
+	openPage,
+	openHistory,
 } from './helpers';
 
 // Plaintext markers: none of them may reach the database.
@@ -37,6 +39,11 @@ const TAG = 'tag-marker';
 const LEAKED_PASSWORD = 'Xk9#mQ2$vL7wRt4Zb';
 const WEAK_PASSWORD = 'qwerty123';
 const REUSED_PASSWORD = 'Reuse-Pw#9xQ2mLk7Zt';
+
+const PIXEL = Buffer.from(
+	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+	'base64'
+);
 
 test.describe.configure({ mode: 'serial' });
 test.setTimeout(90_000);
@@ -157,7 +164,7 @@ test('trash, restore, purge; history restore', async () => {
 
 	// History: the first version has the first username again after a restore.
 	await row(page, TITLE).click();
-	await page.getByTestId('history').click();
+	await openHistory(page);
 	const versions = page.getByTestId('history-version');
 	await expect(versions).toHaveCount(2);
 	await versions.last().click();
@@ -214,10 +221,28 @@ test('ssh key generate (ed25519) shows a SHA256 fingerprint', async () => {
 	await begin(page);
 	await newItem(page, 'sshKey', 'Deploy-Key');
 	await generateSshKey(page);
-	await expect(page.getByText(/Fingerprint: SHA256:/)).toBeVisible();
+	await expect(page.getByTestId('field-ssh-fingerprint')).toContainText(
+		'SHA256:'
+	);
+	await expect(page.getByTestId('field-ssh-publicKey')).toContainText(
+		'ssh-ed25519'
+	);
+	// A picture of the entry's own, stored with it.
+	await page.getByTestId('item-icon-file').setInputFiles({
+		name: 'icon.png',
+		mimeType: 'image/png',
+		buffer: PIXEL,
+	});
+	await expect(page.getByTestId('item-icon-remove')).toBeVisible();
 	await save(page);
+	await expect(
+		page.getByTestId('item-detail').locator('img[src^="data:image/"]')
+	).toBeVisible();
 	await expect(page.getByTestId('field-key')).toContainText('ssh-ed25519');
 	await expect(page.getByTestId('field-key')).toContainText('SHA256:');
+	const secret = page.getByTestId('field-key-privateKey');
+	await expect(secret).toBeVisible();
+	await expect(secret).not.toContainText('BEGIN OPENSSH');
 	await shot(page, 'ssh-key');
 });
 
@@ -280,7 +305,7 @@ test('security report lists a leaked, a weak and a reused password', async () =>
 		await page.getByTestId('value-password').fill(pw);
 		await save(page);
 	}
-	await link(page, 'Security report').click();
+	await openPage(page, 'Security report');
 	await expect(page.getByTestId('count-leaked')).toHaveText('1');
 	const inList = (id: string, title: string) =>
 		page.getByTestId(id).getByRole('listitem').filter({ hasText: title });
@@ -326,7 +351,7 @@ test('zero knowledge: dumpAllRows() contains none of the plaintext markers (titl
 test('no CSP violations on any vault page', async () => {
 	await begin(page);
 	await row(page, TITLE).click();
-	await page.getByTestId('history').click();
+	await openHistory(page);
 	await expect(page.getByTestId('history-version').first()).toBeVisible();
 	await page.keyboard.press('Escape');
 	await page.getByTestId('edit').click();
@@ -335,7 +360,7 @@ test('no CSP violations on any vault page', async () => {
 	await page.keyboard.press('Escape');
 	await page.getByTestId('cancel').click();
 	await link(page, 'Trash').click();
-	await page.getByRole('link', { name: 'Settings' }).click();
+	await openPage(page, 'Settings');
 	await page.getByRole('link', { name: 'Master password' }).click();
 	await expect(page.getByTestId('master-form')).toBeVisible();
 	await link(page, 'All items').click();

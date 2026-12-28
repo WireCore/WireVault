@@ -9,7 +9,6 @@ import {
 	createOrg,
 	invite,
 	join,
-	link,
 	newItem,
 	openOrg,
 	openTeam,
@@ -21,6 +20,7 @@ import {
 	watchCsp,
 	expectShareable,
 	openShare,
+	openPage,
 } from './helpers';
 
 // Three accounts, one organisation: a team with a vault, a member added while
@@ -273,7 +273,7 @@ test('the report shows "Change after exit" with the item at A and B, and it disa
 	const exposed = (page: Page) => page.getByTestId('list-exposed');
 	for (const page of [a, b]) {
 		await begin(page);
-		await link(page, 'Security report').click();
+		await openPage(page, 'Security report');
 		await expect(page.getByTestId('count-exposed')).toHaveText('1');
 		await expect(
 			exposed(page).getByRole('listitem').filter({ hasText: ITEM })
@@ -290,7 +290,7 @@ test('the report shows "Change after exit" with the item at A and B, and it disa
 
 	for (const page of [b, a]) {
 		await begin(page);
-		await link(page, 'Security report').click();
+		await openPage(page, 'Security report');
 		await expect(page.getByTestId('health-summary')).toBeVisible();
 		await expect(page.getByTestId('count-exposed')).toHaveText('0');
 		await expect(exposed(page)).toHaveCount(0);

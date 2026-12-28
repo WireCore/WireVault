@@ -17,6 +17,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import type { SshKey } from '@wirevault/core-wasm';
 	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
+	import FieldView from '@wirevault/ui/FieldView.vue';
 	import SshCertificateStatus from './SshCertificateStatus.vue';
 
 	type Value = {
@@ -171,20 +172,19 @@
 <template>
 	<div class="flex flex-col gap-4">
 		<div v-if="hasKey" class="flex flex-col gap-3">
-			<dl
-				class="flex flex-col gap-1 rounded-lg border border-line p-3 text-sm"
-			>
-				<div class="flex gap-2">
-					<dt class="text-muted">{{ t('vault.sshType') }}:</dt>
-					<dd>{{ model.keyType }}</dd>
-				</div>
-				<div class="flex gap-2">
-					<dt class="shrink-0 text-muted">
-						{{ t('vault.sshFingerprint') }}:
-					</dt>
-					<dd class="font-mono break-all">{{ model.fingerprint }}</dd>
-				</div>
-			</dl>
+			<!-- The certificate has its own input below. -->
+			<div class="overflow-hidden rounded-lg border border-line">
+				<FieldView
+					:field="{
+						id: 'ssh',
+						type: 'sshKey',
+						role: null,
+						label: null,
+						value: { ...model, certificate: undefined },
+					}"
+					:label="t('editor.fieldTypes.sshKey')"
+				/>
+			</div>
 			<p v-if="!model.privateKey" class="text-sm">
 				{{ t('editor.sshPublicOnly') }}
 			</p>

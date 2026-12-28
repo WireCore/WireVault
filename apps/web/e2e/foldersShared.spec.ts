@@ -128,8 +128,12 @@ test('B sees the tree, adds a folder and puts an entry into one', async () => {
 
 test('C sees the tree and the entry in its folder and can change neither', async () => {
 	await expectTree(c, ['Switches']);
-	for (const id of ['edit', 'item-more', 'item-folder'])
+	for (const id of ['edit', 'item-folder'])
 		await expect(c.getByTestId(id)).toHaveCount(0);
+	await c.getByTestId('item-more').click();
+	await expect(c.getByRole('menuitem')).toHaveText(['History']);
+	await c.keyboard.press('Escape');
+	await expect(c.getByRole('menu')).toHaveCount(0);
 
 	// Of a vault and of a folder the menu offers only the selection.
 	for (const open of [vaultButton(c), treeNode(c, 'Netzwerk')]) {

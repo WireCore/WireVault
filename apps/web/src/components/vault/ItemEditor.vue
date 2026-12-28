@@ -1,12 +1,13 @@
 <script setup lang="ts">
-	import { computed, ref } from 'vue';
+	import { computed, ref, useTemplateRef } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Link, Pencil, Plus, Rows3 } from '@lucide/vue';
+	import { ImagePlus, Link, Pencil, Plus, Rows3, X } from '@lucide/vue';
 	import {
 		Alert,
 		Avatar,
 		Button,
 		Field,
+		IconButton,
 		Input,
 		Menu,
 		NativeSelect,
@@ -17,6 +18,7 @@
 	import type { FieldJs, ItemJs, SectionJs } from '@wirevault/core-wasm';
 	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 	import { changeType as asType } from '@wirevault/client/lib/changeType';
+	import { itemIcon } from '@wirevault/client/lib/imageData';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import { uuidv7 } from '@wirevault/client/lib/uuid';
 	import { useDataStore } from '@wirevault/client/stores/data';
@@ -36,6 +38,7 @@
 	import FieldEditor from './FieldEditor.vue';
 	import ItemAvatar from './ItemAvatar.vue';
 	import { typeIcon } from './typeIcons';
+	import { vaultIcon } from '../../lib/vaultIcon';
 
 	// A draft (revision 0) or an item to edit.
 	const props = defineProps<{ entry: DecryptedItem }>();
@@ -136,6 +139,22 @@
 		} catch (e) {
 			error.value = messageOf(e);
 			typeReset.value++;
+		}
+	}
+
+	const file = useTemplateRef('file');
+	const icon = computed(() => itemIcon(draft.value));
+	async function pickIcon(event: Event) {
+		const input = event.target as HTMLInputElement;
+		const chosen = input.files?.[0];
+		// The same file can be chosen again.
+		input.value = '';
+		if (!chosen) return;
+		error.value = '';
+		try {
+			draft.value.icon = await vaultIcon(chosen);
+		} catch {
+			error.value = t('vault.iconUnreadable');
 		}
 	}
 
@@ -274,18 +293,58 @@
 	<article v-if="ready" data-testid="item-editor" class="flex flex-col">
 		<div class="flex flex-col gap-5 p-4 lg:p-6">
 			<header class="flex flex-wrap items-end gap-3">
-				<ItemAvatar
-					v-if="draft.title"
-					:type="draft.type"
-					:title="draft.title"
-				/>
-				<Avatar
-					v-else
-					aria-hidden="true"
-					shape="square"
-					:icon="typeIcon(draft.type, template?.icon)"
-					class="shrink-0"
-				/>
+				<div class="flex flex-col gap-1">
+					<span class="text-sm font-medium" aria-hidden="true">{{
+						t('editor.icon')
+					}}</span>
+					<div class="flex items-center">
+						<button
+							type="button"
+							class="group relative cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg"
+							:aria-label="t('editor.iconChoose')"
+							:title="t('editor.iconChoose')"
+							data-testid="item-icon"
+							@click="file?.click()"
+						>
+							<ItemAvatar
+								v-if="draft.title || icon"
+								:type="draft.type"
+								:title="draft.title"
+								:icon="icon"
+							/>
+							<Avatar
+								v-else
+								aria-hidden="true"
+								shape="square"
+								:icon="typeIcon(draft.type, template?.icon)"
+								class="shrink-0"
+							/>
+							<span
+								class="absolute -end-1.5 -bottom-1.5 flex size-5 items-center justify-center rounded-full border border-line bg-bg text-muted group-hover:text-fg"
+								><ImagePlus class="size-3" aria-hidden="true"
+							/></span>
+						</button>
+						<IconButton
+							v-if="icon"
+							variant="text"
+							size="sm"
+							class="ms-2"
+							:icon="X"
+							:label="t('editor.iconRemove')"
+							:title="t('editor.iconRemove')"
+							data-testid="item-icon-remove"
+							@click="delete draft.icon"
+						/>
+					</div>
+					<input
+						ref="file"
+						type="file"
+						accept="image/png,image/jpeg,image/webp"
+						class="hidden"
+						data-testid="item-icon-file"
+						@change="pickIcon"
+					/>
+				</div>
 				<Field :label="t('editor.title')" class="min-w-40 flex-[2]">
 					<Input
 						v-model="draft.title"

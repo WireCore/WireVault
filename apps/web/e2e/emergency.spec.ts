@@ -31,6 +31,7 @@ import {
 	test,
 	unlock,
 	watchCsp,
+	openPage,
 } from './helpers';
 
 // Emergency access with three accounts: A (owner, the only holder of its
@@ -104,9 +105,7 @@ async function expectMails(seen: string[], expected: string[]) {
 async function openEmergency(page: Page, password = MASTER_PASSWORD) {
 	await page.goto(`${MAIL_SERVER}/`);
 	await unlock(page, password);
-	await page
-		.getByRole('link', { name: 'Emergency access', exact: true })
-		.click();
+	await openPage(page, 'Emergency access');
 	await expect(
 		page.getByRole('heading', { name: 'Your trusted people' })
 	).toBeVisible();

@@ -92,8 +92,6 @@
 		"filterBy": "Filter",
 		"filterClear": "Remove filter",
 		"sectionTypes": "Types",
-		"sectionFolders": "Folders",
-		"foldersInfo": "Folders divide up a vault. Everyone with access to the vault sees the same folders.",
 		"openFolders": "Folders in “{name}”",
 		"sectionTags": "Tags",
 		"navLabel": "Vault",
@@ -171,6 +169,7 @@
 	},
 	"itemShare": {
 		"button": "Share item",
+		"people": "Shared with nobody | Shared with {n} person | Shared with {n} people",
 		"title": "Share {name}",
 		"none": "This item is not shared with anyone.",
 		"nobody": "There is nobody else you can share it with.",
@@ -387,6 +386,9 @@
 		"body": "Your data is safe, only the connection is missing. The desktop app opens your vault without a server, too."
 	},
 	"editor": {
+		"icon": "Icon",
+		"iconChoose": "Choose an icon",
+		"iconRemove": "Remove the icon",
 		"title": "Title",
 		"fieldName": "Field name",
 		"fieldValue": "Value",
@@ -1441,6 +1443,9 @@
 		}
 	},
 	"layout": {
+		"security": "Security",
+		"manage": "Manage",
+		"instance": "Instance",
 		"add": "Add",
 		"whatAre": "What are {name}?",
 		"search": "Search the vault",

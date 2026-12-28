@@ -407,12 +407,50 @@ test('totp shows a code and seconds remaining', async () => {
 	);
 });
 
+test('the notes stand in a card of their own', async () => {
+	const id = put(
+		item('login', 'Bank', [
+			{ id: 'username', type: 'text', value: 'alice' },
+			{ id: 'notes', type: 'multiline', value: 'call first' },
+		])
+	);
+	const { wrapper } = await mountVault(`/items/${id}`);
+	const card = (f: string) =>
+		wrapper.get(`[data-testid=field-${f}]`).element.parentElement;
+	expect(card('notes')).not.toBe(card('username'));
+	expect(card('notes')!.children).toHaveLength(1);
+});
+
+test('an entry shows its own picture, never one from elsewhere', async () => {
+	const png = 'data:image/png;base64,AAAA';
+	const mine = put({ ...item('login', 'Bank'), icon: png });
+	const bad = put({
+		...item('login', 'Shop'),
+		icon: 'https://elsewhere.example/p.png',
+	});
+	const { wrapper } = await mountVault();
+	const img = (id: string) =>
+		wrapper.get(`li[data-id="${id}"]`).find('img').attributes('src');
+	expect(img(mine)).toBe(png);
+	expect(wrapper.get(`li[data-id="${bad}"]`).find('img').exists()).toBe(
+		false
+	);
+});
+
 test('the header and sidebar keep the labels the account tests rely on', async () => {
 	const { wrapper } = await mountVault();
-	expect(await accountMenuText(wrapper)).toContain('Signed in as a@b.c');
+	const menu = await accountMenuText(wrapper);
+	expect(menu).toContain('Signed in as a@b.c');
+	expect(menu).toContain(en.home.settings);
+	for (const group of [en.layout.security, en.layout.manage])
+		await wrapper
+			.findAll('button')
+			.find((b) => b.text() === group)!
+			.trigger('click');
+	await flushPromises();
 	const links = wrapper.findAll('a').map((a) => a.text());
-	expect(links).toContain(en.home.settings);
-	expect(links).toContain(en.home.admin);
+	expect(links).toContain(en.duplicates.nav);
+	expect(links).toContain(en.layout.instance);
 });
 
 test('edit opens the editor on the selected item; cancel brings the details back', async () => {

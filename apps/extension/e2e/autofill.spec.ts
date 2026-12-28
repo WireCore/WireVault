@@ -22,6 +22,7 @@ import {
 	setMasterPassword,
 	submitCredentials,
 	totp,
+	openHistory,
 } from '../../web/e2e/helpers';
 import { SERVER, connectExtension, launch, serveFixtures } from './helpers';
 
@@ -827,7 +828,7 @@ test('offers to save and update logins after sign-in, never for foreign frames, 
 		// The version the update replaced is in the history.
 		await begin(web);
 		await row(web, 'Bank Ann').click();
-		await web.getByTestId('history').click();
+		await openHistory(web);
 		await expect(
 			web.locator('[data-testid="history-version"][data-revision="2"]')
 		).toBeVisible();

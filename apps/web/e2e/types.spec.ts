@@ -17,6 +17,7 @@ import {
 	shot,
 	test,
 	watchCsp,
+	openPage,
 } from './helpers';
 
 // An org template (custom item type) with a required field, used by a member
@@ -149,7 +150,7 @@ test('A adds a field to the template: after a reload B sees it empty and the old
 });
 
 test('a personal type works in the private vault', async () => {
-	await b.getByRole('link', { name: 'Settings' }).click();
+	await openPage(b, 'Settings');
 	await b.getByRole('link', { name: 'Custom types' }).click();
 	await b.getByTestId('template-new').click();
 	await editor(b).getByTestId('template-name').fill(PERSONAL);

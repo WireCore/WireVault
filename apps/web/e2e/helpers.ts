@@ -366,6 +366,51 @@ export async function save(page: Page) {
 	await page.getByTestId('save').click();
 	await expect(page.getByTestId('item-detail')).toBeVisible();
 }
+// The older versions of the open entry, behind the same menu.
+export async function openHistory(page: Page) {
+	await page.getByTestId('item-more').click();
+	await page.getByRole('menuitem', { name: /^(History|Verlauf)$/ }).click();
+}
+// A page behind a group of the sidebar, or the settings in the account menu.
+const GROUPS: [RegExp, string[]][] = [
+	[
+		/^(Security|Sicherheit)$/,
+		[
+			'Security report',
+			'Duplicates',
+			'Emergency access',
+			'Sicherheitsbericht',
+			'Duplikate',
+			'Notfallzugriff',
+		],
+	],
+	[
+		/^(Manage|Verwaltung)$/,
+		[
+			'Organisations',
+			'Export and import',
+			'Instance',
+			'Organisationen',
+			'Export und Import',
+			'Instanz',
+		],
+	],
+];
+export async function openGroup(page: Page, name: RegExp) {
+	const button = page.getByRole('button', { name });
+	if ((await button.getAttribute('aria-expanded')) === 'false')
+		await button.click();
+}
+export async function openPage(page: Page, name: string) {
+	if (name === 'Settings' || name === 'Einstellungen') {
+		await page.getByTestId('account-menu').click();
+		await page.getByRole('menuitem', { name }).click();
+		return;
+	}
+	const group = GROUPS.find(([, names]) => names.includes(name));
+	if (group) await openGroup(page, group[0]);
+	await link(page, name).click();
+}
 export const link = (page: Page, name: string) =>
 	page.getByRole('link', { name, exact: true });
 
@@ -377,7 +422,7 @@ export async function createOrg(page: Page, name: string) {
 	await submitCredentials(page, ADMIN, 'Create account');
 	await setMasterPassword(page, MASTER_PASSWORD);
 	await readCodesAndContinue(page);
-	await page.getByRole('link', { name: 'Organisations' }).click();
+	await openPage(page, 'Organisations');
 	await page.getByTestId('org-new').click();
 	await page.getByTestId('org-name').fill(name);
 	await page.getByTestId('org-create').click();
@@ -446,7 +491,7 @@ export async function join(
 
 // From the vault: the org's page, on `tab` if given.
 export async function openOrg(page: Page, name: string, tab?: string) {
-	await page.getByRole('link', { name: 'Organisations' }).click();
+	await openPage(page, 'Organisations');
 	await page.getByRole('link', { name }).click();
 	await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
 	if (tab) await page.getByRole('tab', { name: tab }).click();

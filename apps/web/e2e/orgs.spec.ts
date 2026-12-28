@@ -26,6 +26,7 @@ import {
 	watchCsp,
 	expectShareable,
 	openShare,
+	openPage,
 } from './helpers';
 
 // Two accounts, one organisation: invitation, org vault, grant, promotion
@@ -81,7 +82,7 @@ test('A creates an organisation and invites B without SMTP; B registers through 
 	await setMasterPassword(a, MASTER_PASSWORD);
 	await readCodesAndContinue(a);
 
-	await a.getByRole('link', { name: 'Organisations' }).click();
+	await openPage(a, 'Organisations');
 	await a.getByTestId('org-new').click();
 	await a.getByTestId('org-name').fill(ORG);
 	await a.getByTestId('org-create').click();
@@ -176,7 +177,11 @@ test('A creates an org vault with an item and gives B read; B sees the item and 
 	await row(b, ITEM).click();
 	await expect(b.getByTestId('item-detail')).toBeVisible();
 	await expect(b.getByTestId('edit')).toHaveCount(0);
-	await expect(b.getByTestId('item-more')).toHaveCount(0);
+	// Reading includes the older versions, nothing that changes the entry.
+	await b.getByTestId('item-more').click();
+	await expect(b.getByRole('menuitem')).toHaveText(['History']);
+	await b.keyboard.press('Escape');
+	await expect(b.getByRole('menu')).toHaveCount(0);
 	await expectShareable(b, false);
 	await shot(b, 'org-read-only');
 	await boardShot(b, 'Nur-lesen');

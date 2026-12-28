@@ -58,6 +58,16 @@
 				!TEXT_LIKE.includes(f.type) ||
 				(f.value !== '' && f.value !== null && f.value !== undefined)
 		);
+	// The notes stand in a card of their own.
+	const cards = (s: SectionJs) => {
+		const isNotes = (f: FieldJs) =>
+			f.id === 'notes' && f.type === 'multiline';
+		const fields = shown(s);
+		return [
+			fields.filter((f) => !isNotes(f)),
+			fields.filter(isNotes),
+		].filter((card) => card.length);
+	};
 </script>
 
 <template>
@@ -67,9 +77,12 @@
 				{{ sectionLabel(section) }}
 			</h3>
 			<div
+				v-for="(card, i) in cards(section)"
+				:key="i"
 				class="divide-y divide-line overflow-hidden rounded-lg border border-line"
+				:class="i > 0 && 'mt-2'"
 			>
-				<template v-for="field in shown(section)" :key="field.id">
+				<template v-for="field in card" :key="field.id">
 					<slot
 						name="field"
 						:field="field"

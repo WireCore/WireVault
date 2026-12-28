@@ -4,6 +4,7 @@
 	import { useRoute } from 'vue-router';
 	import { Alert, Button } from '@wirecore/wirelayer-vue';
 	import AppFrame from '../components/layout/AppFrame.vue';
+	import { itemIcon } from '@wirevault/client/lib/imageData';
 	import ItemAvatar from '../components/vault/ItemAvatar.vue';
 	import { subtitle } from '../components/vault/model';
 	import AttachmentList from '../components/vault/AttachmentList.vue';
@@ -137,6 +138,7 @@
 								<ItemAvatar
 									:type="entry.item.type"
 									:title="entry.item.title"
+									:icon="itemIcon(entry.item)"
 								/>
 								<span class="flex min-w-0 flex-col">
 									<span
@@ -166,6 +168,7 @@
 						<ItemAvatar
 							:type="selected.item.type"
 							:title="selected.item.title"
+							:icon="itemIcon(selected.item)"
 							size="lg"
 						/>
 						<h2

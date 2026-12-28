@@ -48,6 +48,7 @@ import {
 	privateVault,
 	treeNode,
 	openFolders,
+	openPage,
 } from './helpers';
 
 // Three accounts, one organisation with account recovery: A (owner), B (a
@@ -551,7 +552,7 @@ test('B renews the account key in the settings; a second session of B locks itse
 	const versions = new Map(
 		(await privateVaults(id)).map((v) => [v.id, v.keyVersion])
 	);
-	await b.getByRole('link', { name: 'Settings' }).click();
+	await openPage(b, 'Settings');
 	await b.getByRole('link', { name: 'Master password' }).click();
 	const form = b.getByTestId('account-key-form');
 	await form

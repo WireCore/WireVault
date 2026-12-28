@@ -59,3 +59,10 @@ test('diffItems sees a changed label, type or section, not only a changed value'
 		['value'],
 	]);
 });
+
+test('a changed picture counts as a difference between versions', () => {
+	const plain = doc([]);
+	const png = 'data:image/png;base64,AAAA';
+	const diffs = diffItems({ ...plain, icon: png }, plain);
+	expect(diffs.map((d) => [d.id, d.kind])).toContainEqual(['icon', 'added']);
+});

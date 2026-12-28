@@ -13,6 +13,7 @@ import {
 	shot,
 	test,
 	watchCsp,
+	openPage,
 } from './helpers';
 
 // Multi-selection with a bulk move into another vault (the item key is
@@ -175,7 +176,7 @@ test('dragging an item onto the private vault moves it back', async () => {
 });
 
 test('two duplicates are merged after a preview: one item keeps both passwords, the other goes to the trash', async () => {
-	await a.getByRole('link', { name: 'Duplicates' }).click();
+	await openPage(a, 'Duplicates');
 	const group = a.getByTestId('duplicate-group');
 	await expect(group).toHaveCount(1);
 	await expect(group.getByTestId('duplicate-title')).toHaveText([

@@ -14,6 +14,7 @@ import {
 	test,
 	unlock,
 	watchCsp,
+	openPage,
 } from './helpers';
 
 // One account in three browser contexts: one signs another out, then all
@@ -61,7 +62,7 @@ async function signInAndUnlock(page: Page) {
 }
 async function toSessions(page: Page) {
 	await begin(page);
-	await page.getByRole('link', { name: 'Settings' }).click();
+	await openPage(page, 'Settings');
 	await page.getByRole('link', { name: 'Sessions' }).click();
 	await expect(page.getByTestId('sessions')).toBeVisible();
 }

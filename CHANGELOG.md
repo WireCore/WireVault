@@ -13,6 +13,8 @@ All notable changes to WireVault are documented here. The format follows
   desktop app. The last 20 values stay in memory until the vault locks.
 - Vaults can have a picture. It is encrypted with the key of the vault.
 - The account picture from WireCloud is shown instead of the initials.
+- An entry can have a picture of its own. It is encrypted with the entry.
+- An entry shows how many people it is shared with. A click opens the sharing.
 - Folders in vaults, with subfolders. Everyone with access to a vault sees the
   same folders, and everyone who may write in it can change them. In the web and
   the desktop app the sidebar shows them under their vault. The "more" menu above
@@ -26,6 +28,13 @@ All notable changes to WireVault are documented here. The format follows
 
 ### Changed
 
+- The sidebar groups its pages: "Security" (security report, duplicates, emergency
+  access) and "Manage" (organisations, export and import, instance). The settings
+  are in the account menu.
+- Sharing and the history of an entry are in its "more" menu.
+- SSH keys show the type, the fingerprint, the public and the private key as fields
+  to copy, also right after a key was generated.
+- The notes of an entry have a card of their own.
 - The German texts and mails say "Tresor" everywhere, no longer "Vault".
 - Folders belong to a vault now, no longer to a person. The web and the desktop
   app convert your old folders by themselves after unlocking: for entries of your

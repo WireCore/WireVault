@@ -6,7 +6,6 @@ import {
 	allMembersKey,
 	begin,
 	boardShot,
-	link,
 	newItem,
 	pace,
 	readCodesAndContinue,
@@ -18,6 +17,7 @@ import {
 	unlock,
 	watchCsp,
 	expectShareable,
+	openPage,
 } from '../e2e/helpers';
 
 // The WireCloud mode end to end: sign-in through the fake WireCloud
@@ -140,7 +140,7 @@ test('signing in through WireCloud creates the account; then the master password
 });
 
 test("the token's company is an org, and the admin client creates the org keys", async () => {
-	await a.getByRole('link', { name: 'Organisations' }).click();
+	await openPage(a, 'Organisations');
 	await a.getByRole('link', { name: ORG }).click();
 	await expect(a.getByRole('heading', { name: ORG, level: 1 })).toBeVisible();
 	orgId = a.url().split('/').pop()!;
@@ -204,7 +204,7 @@ test('membership.revoked: after a reload the org is gone for the member', async 
 	await expect(b.getByTestId('new-item')).toBeEnabled();
 	await expect(group(b)).toHaveCount(0);
 	// The orgs page starts from that sync's orgs and loads them once more.
-	await b.getByRole('link', { name: 'Organisations' }).click();
+	await openPage(b, 'Organisations');
 	await expect(b.getByTestId('orgs-managed')).toBeVisible();
 	await expect(b.getByTestId(`org-${orgId}`)).toHaveCount(0);
 });
@@ -228,11 +228,17 @@ test('booking end: the banner shows, nothing can be saved, reading and export wo
 	await row(a, ITEM).click();
 	await expect(a.getByTestId('item-detail')).toBeVisible();
 	await expect(a.getByTestId('edit')).toHaveCount(0);
-	// Read-only: no menu at all, so no trash.
-	await expect(a.getByTestId('item-more')).toHaveCount(0);
+	// Read-only: the older versions, but no trash.
+	await a.getByTestId('item-more').click();
+	await expect(a.getByRole('menuitem', { name: 'History' })).toBeVisible();
+	await expect(
+		a.getByRole('menuitem', { name: 'Move to trash' })
+	).toHaveCount(0);
+	await a.keyboard.press('Escape');
+	await expect(a.getByRole('menu')).toHaveCount(0);
 	await boardShot(a, 'Org-gesperrt');
 
-	await link(a, 'Export and import').click();
+	await openPage(a, 'Export and import');
 	await a.getByTestId('export-csv').click();
 	await a.getByText('I understand that the file is not encrypted').click();
 	const [file] = await Promise.all([

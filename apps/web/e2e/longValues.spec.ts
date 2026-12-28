@@ -14,6 +14,7 @@ import {
 	setMasterPassword,
 	submitCredentials,
 	test,
+	openPage,
 } from './helpers';
 
 // Long values: a title of 200 characters without a space, 20 organisations
@@ -192,7 +193,7 @@ for (const width of [1440, 360]) {
 		await begin(page);
 		if (width === 360)
 			await page.getByRole('button', { name: 'Open navigation' }).click();
-		await page.getByRole('link', { name: 'Organisations' }).click();
+		await openPage(page, 'Organisations');
 		await expect(page).toHaveURL(/\/orgs$/);
 		const rows = page.locator(
 			'[data-testid^="org-"]:not([data-testid="org-new"])'

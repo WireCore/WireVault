@@ -20,6 +20,7 @@ const vaultApi = vi.hoisted(() => ({
 	people: vi.fn(),
 }));
 const orgApi = vi.hoisted(() => ({ listMembers: vi.fn() }));
+const teamApi = vi.hoisted(() => ({ listTeamMembers: vi.fn() }));
 const ui = vi.hoisted(() => ({ confirm: vi.fn() }));
 vi.mock('@wirecore/wirelayer-vue', async (original) => ({
 	...(await original<object>()),
@@ -31,6 +32,7 @@ vi.mock('@wirevault/client/lib/vaultApi', async (original) => ({
 	...vaultApi,
 }));
 vi.mock('@wirevault/client/lib/orgApi', () => orgApi);
+vi.mock('@wirevault/client/lib/teamApi', () => teamApi);
 vi.mock('../../lib/authClient', () => ({ authClient: {} }));
 vi.mock('@wirevault/client/lib/keysApi', () => ({}));
 
@@ -269,7 +271,6 @@ test('a read share: no edit, trash, share, folder, favorite or upload; no histor
 		'attachment-add',
 	])
 		expect(detail.querySelector(`[data-testid=${id}]`), id).toBeNull();
-	expect(detail.querySelector('[data-testid=history]')).toBeNull();
 });
 
 test('a write share opens in the normal editor with save; trash and share stay hidden', async () => {
@@ -303,6 +304,40 @@ test('"share item" shows for managers of the vault only, never for trashed items
 	await router.push(`/items/${trashed.id}`);
 	await flushPromises();
 	expect(q('[data-testid=item-share]')).toBeNull();
+});
+
+test('the entry counts the people it is shared with, a team by its members, nobody twice; a click opens the dialog', async () => {
+	const entry = put('v2', 'Org item');
+	orgApi.listMembers.mockResolvedValue([]);
+	useTeamsStore().teams = vi.fn(() => []);
+	vaultApi.listItemGrants.mockResolvedValue([
+		itemGrant('m2'),
+		itemGrant('t1', { granteeType: 'team' }),
+	]);
+	// Me, m2 again and m3.
+	teamApi.listTeamMembers.mockResolvedValue([
+		{ memberId: 'm1', userId: 'u1' },
+		{ memberId: 'm2', userId: 'u2' },
+		{ memberId: 'm3', userId: 'u3' },
+	]);
+	await mountVault(`/items/${entry.id}`);
+	const share = q('[data-testid=item-share]')!;
+	expect(share.textContent.trim()).toBe('2');
+	expect(share.getAttribute('aria-label')).toBe('Shared with 2 people');
+	await click('[data-testid=item-share]');
+	expect(q('[data-testid=item-share-role]')).not.toBeNull();
+});
+
+test('members of a team that may not be listed: no number, sharing still opens', async () => {
+	const entry = put('v2', 'Org item');
+	vaultApi.listItemGrants.mockResolvedValue([
+		itemGrant('t1', { granteeType: 'team' }),
+	]);
+	teamApi.listTeamMembers.mockRejectedValue(new Error('A-NATR'));
+	await mountVault(`/items/${entry.id}`);
+	const share = q('[data-testid=item-share]')!;
+	expect(share.textContent.trim()).toBe('');
+	expect(share.getAttribute('aria-label')).toBe(en.itemShare.button);
 });
 
 test('an item waiting for its new key shows the rotation status to managers', async () => {

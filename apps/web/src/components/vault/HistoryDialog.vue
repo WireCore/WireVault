@@ -110,6 +110,8 @@
 		current?: FieldJs;
 	}) => {
 		if (diff.id === 'title') return t('editor.title');
+		if ((diff.version ?? diff.current)?.type === 'icon')
+			return t('editor.icon');
 		return diff.version
 			? versionLabel(diff.version)
 			: fieldLabel(diff.current!);
@@ -258,7 +260,13 @@
 										>
 									</th>
 									<td class="py-3 pe-3 break-all">
-										<template v-if="diff.version">{{
+										<img
+											v-if="diff.version?.type === 'icon'"
+											:src="String(diff.version.value)"
+											:alt="t('editor.icon')"
+											class="size-10 rounded-lg object-cover"
+										/>
+										<template v-else-if="diff.version">{{
 											shown(diff.version, diff.id)
 										}}</template>
 										<span v-else class="text-muted">{{
@@ -266,7 +274,13 @@
 										}}</span>
 									</td>
 									<td class="py-3 break-all">
-										<template v-if="diff.current">{{
+										<img
+											v-if="diff.current?.type === 'icon'"
+											:src="String(diff.current.value)"
+											:alt="t('editor.icon')"
+											class="size-10 rounded-lg object-cover"
+										/>
+										<template v-else-if="diff.current">{{
 											shown(diff.current, diff.id)
 										}}</template>
 										<span v-else class="text-muted">{{

@@ -267,6 +267,14 @@ test('a filter chosen on another page opens the vault with it', async () => {
 	expect(useNavStore().filter).toEqual({ kind: 'vault', value: 'v1' });
 });
 
+// A link of the sidebar's groups, by its text: in an open group?
+const shown = (label: string) => {
+	const a = [...body().querySelectorAll('a')].find(
+		(e) => e.textContent?.trim() === label
+	);
+	return !!a && !a.closest('[hidden], [data-state=closed]');
+};
+
 test('exactly one link is current: the filter on the vault page, the page elsewhere', async () => {
 	const router = await mountFrame();
 	const current = () =>
@@ -274,9 +282,12 @@ test('exactly one link is current: the filter on the vault page, the page elsewh
 			e.textContent?.trim()
 		);
 	expect(current()).toEqual([en.vault.filterAll]);
-	await router.push('/settings');
+	// Its group opens with it.
+	expect(shown(en.health.nav)).toBe(false);
+	await router.push('/health');
 	await flushPromises();
-	expect(current()).toEqual([en.home.settings]);
+	expect(current()).toEqual([en.health.nav]);
+	expect(shown(en.health.nav)).toBe(true);
 	expect(q('[data-testid=vault-v1]')!.getAttribute('aria-pressed')).toBe(
 		'false'
 	);

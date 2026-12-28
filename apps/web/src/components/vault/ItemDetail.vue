@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, ref } from 'vue';
+	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Building2,
@@ -32,12 +32,17 @@
 	} from '@wirecore/wirelayer-vue';
 	import { pathOf, pathOptions } from '@wirevault/client/lib/tree';
 	import { canShare as canShareItem } from '@wirevault/client/lib/shareRules';
+	import { itemIcon } from '@wirevault/client/lib/imageData';
+	import { listTeamMembers } from '@wirevault/client/lib/teamApi';
+	import { listItemGrants } from '@wirevault/client/lib/vaultApi';
 	import { useHealthStore } from '@wirevault/client/stores/health';
 	import {
 		useItemsStore,
 		type DecryptedItem,
 	} from '@wirevault/client/stores/items';
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';
+	import { useSessionStore } from '@wirevault/client/stores/session';
+	import { useVaultStore } from '@wirevault/client/stores/vault';
 	import { useNavStore } from '../layout/nav';
 	import AttachmentList from './AttachmentList.vue';
 	import CollectionAssign from './CollectionAssign.vue';
@@ -86,6 +91,40 @@
 	const historyOpen = ref(false);
 	const shareOpen = ref(false);
 
+	// How many people the entry itself is shared with, a team by its members;
+	// null: unknown (offline, or a team whose members the user may not list).
+	const people = ref<number | null>(null);
+	async function countPeople(id: string) {
+		const me = useSessionStore().user?.id;
+		const seen = new Set<string>();
+		const grants = await useVaultStore().withProof(() =>
+			listItemGrants(id)
+		);
+		for (const g of grants) {
+			if (g.granteeType !== 'team') seen.add(g.granteeId);
+			else
+				for (const m of await listTeamMembers(g.granteeId))
+					if (m.userId !== me) seen.add(m.memberId);
+		}
+		return seen.size;
+	}
+	// Again once the dialog closes: it changes the shares.
+	watch(
+		() => [props.entry.id, canShare.value, shareOpen.value] as const,
+		async ([id, can, open], old) => {
+			if (id !== old?.[0]) people.value = null;
+			if (!can || open) return;
+			const n = await countPeople(id).catch(() => null);
+			if (id === props.entry.id) people.value = n;
+		},
+		{ immediate: true }
+	);
+	const sharedWith = computed(() =>
+		people.value === null
+			? t('itemShare.button')
+			: t('itemShare.people', { n: people.value }, people.value)
+	);
+
 	// Runs a change and shows its error, if any.
 	async function run(action: () => Promise<unknown>) {
 		error.value = '';
@@ -110,6 +149,19 @@
 
 	const collectionGroups = useCollectionGroups(() => props.entry);
 	const menu = computed<MenuEntry[]>(() => [
+		...(canShare.value
+			? [{ value: 'share', label: t('itemShare.button'), icon: Users }]
+			: []),
+		// Shared with me: the current version only.
+		...(!shared.value
+			? [
+					{
+						value: 'history',
+						label: t('organize.history'),
+						icon: History,
+					},
+				]
+			: []),
 		...(!shared.value && collectionGroups.value.length > 0
 			? [
 					{
@@ -131,7 +183,9 @@
 			: []),
 	]);
 	function more(value: string) {
-		if (value === 'collections') collectionsOpen.value = true;
+		if (value === 'share') shareOpen.value = true;
+		else if (value === 'history') historyOpen.value = true;
+		else if (value === 'collections') collectionsOpen.value = true;
 		else if (value === 'trash') void run(() => items.trash(props.entry.id));
 	}
 
@@ -179,38 +233,57 @@
 
 <template>
 	<article data-testid="item-detail" class="flex flex-col gap-4">
-		<nav
+		<div
 			v-if="path.length"
-			:aria-label="t('vault.location')"
-			class="-mt-1 -ms-2 flex min-w-0 flex-wrap items-center text-muted"
-			data-testid="item-path"
+			class="-mt-1 flex flex-wrap items-center justify-between gap-x-3"
 		>
-			<span
-				v-for="(place, i) in path"
-				:key="place.filter.value"
-				class="flex max-w-full min-w-0 items-center"
+			<nav
+				:aria-label="t('vault.location')"
+				class="-ms-2 flex min-w-0 flex-wrap items-center text-muted"
+				data-testid="item-path"
 			>
-				<Button
-					variant="text"
-					size="xs"
-					:leading-icon="place.icon"
-					class="min-w-0 shrink font-normal text-muted"
-					:title="place.name"
-					@click="nav.filter = place.filter"
-					><span class="truncate">{{ place.name }}</span></Button
+				<span
+					v-for="(place, i) in path"
+					:key="place.filter.value"
+					class="flex max-w-full min-w-0 items-center"
 				>
-				<!-- After the name: a wrapped line starts at the edge. -->
-				<ChevronRight
-					v-if="i < path.length - 1"
-					class="size-3.5 shrink-0"
-					aria-hidden="true"
-				/>
-			</span>
-		</nav>
+					<Button
+						variant="text"
+						size="xs"
+						:leading-icon="place.icon"
+						class="min-w-0 shrink font-normal text-muted"
+						:title="place.name"
+						@click="nav.filter = place.filter"
+						><span class="truncate">{{ place.name }}</span></Button
+					>
+					<!-- After the name: a wrapped line starts at the edge. -->
+					<ChevronRight
+						v-if="i < path.length - 1"
+						class="size-3.5 shrink-0"
+						aria-hidden="true"
+					/>
+				</span>
+			</nav>
+			<Button
+				v-if="canShare"
+				variant="text"
+				size="xs"
+				:leading-icon="Users"
+				class="font-normal text-muted"
+				data-testid="item-share"
+				:title="sharedWith"
+				:aria-label="sharedWith"
+				@click="shareOpen = true"
+				><span v-if="people !== null" class="tabular-nums">{{
+					people
+				}}</span></Button
+			>
+		</div>
 		<header class="flex flex-wrap items-center gap-3">
 			<ItemAvatar
 				:type="entry.item.type"
 				:title="entry.item.title"
+				:icon="itemIcon(entry.item)"
 				size="lg"
 			/>
 			<div class="min-w-0 grow">
@@ -241,30 +314,14 @@
 						:aria-pressed="meta.favorite"
 						@click="setMeta({ favorite: !meta.favorite })"
 					/>
-					<Button
-						v-if="canShare"
-						variant="secondary"
-						:leading-icon="Users"
-						data-testid="item-share"
-						@click="shareOpen = true"
-						>{{ t('itemShare.button') }}</Button
-					>
-					<Button
+					<IconButton
 						v-if="writable"
-						variant="secondary"
-						:leading-icon="Pencil"
+						variant="text"
+						:icon="Pencil"
+						:label="t('editor.edit')"
+						:title="t('editor.edit')"
 						data-testid="edit"
 						@click="emit('edit')"
-						>{{ t('editor.edit') }}</Button
-					>
-					<!-- Shared with me: the current version only. -->
-					<IconButton
-						v-if="!shared"
-						variant="text"
-						:icon="History"
-						:label="t('organize.history')"
-						data-testid="history"
-						@click="historyOpen = true"
 					/>
 					<Menu
 						v-if="menu.length"

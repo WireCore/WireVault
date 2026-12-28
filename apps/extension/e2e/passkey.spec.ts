@@ -13,6 +13,7 @@ import {
 	row,
 	setMasterPassword,
 	submitCredentials,
+	openHistory,
 } from '../../web/e2e/helpers';
 import { connectExtension, launch, serveFixtures } from './helpers';
 
@@ -138,7 +139,7 @@ test('saves a passkey in the vault and signs in with it; declined or locked goes
 		await begin(web);
 		await row(web, 'localhost').click();
 		await expect(web.getByText('Website: localhost')).toBeVisible();
-		await web.getByTestId('history').click();
+		await openHistory(web);
 		await expect(
 			web.getByText('There are no older versions.')
 		).toBeVisible();
