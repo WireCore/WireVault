@@ -37,7 +37,11 @@
 	import WvLogo from '@wirevault/ui/Logo.vue';
 	import type { VaultInfo } from '@wirevault/client/stores/items';
 	import type { OrgInfo } from '@wirevault/client/stores/orgs';
-	import { countIn, pathOf } from '@wirevault/client/lib/tree';
+	import {
+		countIn,
+		pathOf,
+		placesPerVault,
+	} from '@wirevault/client/lib/tree';
 	import { canWrite, type Filter } from '../vault/model';
 	import RotationStatus from '../vault/RotationStatus.vue';
 	import { DRAG_TYPE, droppedIds } from '../vault/selection';
@@ -181,13 +185,7 @@
 		[...items.items.values()].filter((e) => !e.deletedAt)
 	);
 	const counts = computed(() => {
-		const places = new Map<string, string[][]>();
-		for (const { id, vaultId } of live.value) {
-			const folderId = items.orgMetas.get(id)?.folderId;
-			const list = places.get(vaultId) ?? [];
-			list.push(folderId ? [folderId] : []);
-			places.set(vaultId, list);
-		}
+		const places = placesPerVault(live.value, items.orgMetas);
 		return new Map(
 			vaults.value.map((v) => {
 				const placed = places.get(v.id) ?? [];

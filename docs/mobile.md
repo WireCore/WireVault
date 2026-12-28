@@ -100,7 +100,8 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
 - **Folders and collections** (M-Tresor-wechseln): each vault is followed by
   its folders, then the collections, the own ones and those of each
   organisation. A row is indented by its level, counts the entries of its
-  sublevels too, and its accessible name is the whole path; choosing it shows
+  sublevels too, and its accessible name is its kind, the whole path
+  and, for a collection of an organisation, that organisation; choosing it shows
   those entries. A folder that is gone falls back to its vault, a collection
   to all items. The search finds an entry by the name of its folder and of
   its collections. The former personal folders are converted by the web and

@@ -1,5 +1,6 @@
 import {
 	countIn,
+	placesPerVault,
 	subtree,
 	toTree,
 	type Branch,
@@ -149,14 +150,7 @@ function treeRows(
 /// caller's (they carry texts).
 export function scopeChoices(lists: Lists) {
 	const all = live(lists.items);
-	// The folder of each entry, per vault.
-	const placed = new Map<string, string[][]>();
-	for (const { id, vaultId } of all) {
-		const folder = lists.orgMetas.get(id)?.folderId;
-		const list = placed.get(vaultId) ?? [];
-		list.push(folder ? [folder] : []);
-		placed.set(vaultId, list);
-	}
+	const placed = placesPerVault(all, lists.orgMetas);
 	return {
 		all: all.length,
 		favorites: all.filter((e) => lists.metas.get(e.id)?.favorite).length,

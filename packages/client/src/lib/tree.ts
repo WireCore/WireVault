@@ -97,3 +97,18 @@ export function countIn(nodes: Node[], placed: Iterable<string[]>) {
 			counts.set(id, (counts.get(id) ?? 0) + 1);
 	return counts;
 }
+
+/// The folder of each entry, per vault, for `countIn`; none at the top level.
+export function placesPerVault(
+	entries: Iterable<{ id: string; vaultId: string }>,
+	places: ReadonlyMap<string, { folderId: string | null }>
+) {
+	const placed = new Map<string, string[][]>();
+	for (const { id, vaultId } of entries) {
+		const folderId = places.get(id)?.folderId;
+		const list = placed.get(vaultId) ?? [];
+		list.push(folderId ? [folderId] : []);
+		placed.set(vaultId, list);
+	}
+	return placed;
+}

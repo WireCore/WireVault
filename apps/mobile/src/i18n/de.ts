@@ -106,6 +106,11 @@ export const de = {
 	'vault.vaults': 'Tresore',
 	'vault.collections': 'Collections',
 	'vault.ownCollections': 'Persönlich',
+	// The rows of M-Tresor-wechseln for screen readers.
+	'vault.vaultRow': 'Tresor {path}, {count}',
+	'vault.folderRow': 'Ordner {path}, {count}',
+	'vault.collectionRow': 'Collection {path}, {count}',
+	'vault.orgCollectionRow': 'Collection {path} von {org}, {count}',
 	'vault.search': 'Tresor durchsuchen',
 	'vault.recent': 'Zuletzt genutzt',
 	'vault.rest': 'Alle',

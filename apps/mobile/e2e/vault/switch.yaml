@@ -1,5 +1,5 @@
 # M-Tresor-wechseln: favorites, a vault, a folder and a collection with their
-# sublevels. The rows are named by their path and count; only those in view
+# sublevels. The rows are named by their kind, path and count; only those in view
 # exist, so the lower ones are scrolled to.
 appId: net.wirecore.wirevault
 ---
@@ -40,7 +40,7 @@ appId: net.wirecore.wirevault
       element:
           id: scope-folder-Privat / Arbeit / Verteiler
       direction: DOWN
-- assertVisible: 'Privat / Arbeit / Verteiler, 1'
+- assertVisible: 'Folder Privat / Arbeit / Verteiler, 1'
 - tapOn:
       id: scope-folder-Privat / Arbeit
 - extendedWaitUntil:

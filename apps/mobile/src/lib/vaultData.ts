@@ -44,17 +44,17 @@ export function forgetVaultData() {
 
 type Items = ReturnType<typeof useItemsStore>;
 /// What the vault screens list (for `useStoreVersion`): what `vaultLists`
-/// reads.
+/// reads, but not the orgs. A load replaces those before it has opened the
+/// entries, and the lists here right after; the names are read then.
 export const selectLists = [
 	(s: Items) => s.items,
 	(s: Items) => s.metas,
 	(s: Items) => s.orgMetas,
 	(s: Items) => s.vaults,
 	(s: Items) => s.shared,
-	// The collections, and whose they are.
+	// The collections.
 	(s: Items) => s.records,
 	(s: Items) => s.dataVaults,
-	() => useOrgsStore().orgs,
 ];
 
 /// The stores' state as the vault list's functions take it.

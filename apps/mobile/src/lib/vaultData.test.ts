@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import { shallowRef } from 'vue';
 import { useStoreVersion } from './storeBridge';
 import { selectLists, vaultLists } from './vaultData';
 
@@ -12,8 +13,13 @@ import { selectLists, vaultLists } from './vaultData';
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The own list is filled by opening an org's keys, which is not the point.
+const orgs = shallowRef([{ id: 'o1', name: 'Nordlicht' }]);
 vi.mock('@wirevault/client/stores/orgs', () => ({
-	useOrgsStore: () => ({ orgs: [{ id: 'o1', name: 'Nordlicht' }] }),
+	useOrgsStore: () => ({
+		get orgs() {
+			return orgs.value;
+		},
+	}),
 }));
 
 it('the lists hold folders, places and collections, and notice their changes', () => {
@@ -85,6 +91,18 @@ it('the lists hold folders, places and collections, and notice their changes', (
 		)
 	).toBe(true);
 	expect(renders).toBeGreaterThan(1);
+
+	// A load replaces the orgs before it opens the entries: no reason to
+	// compute the lists from the old ones. A new name comes with the records.
+	expect(
+		noticed(() => void (orgs.value = [{ id: 'o1', name: 'Nordlicht' }]))
+	).toBe(false);
+	expect(
+		noticed(() => void (orgs.value = [{ id: 'o1', name: 'Südlicht' }]))
+	).toBe(false);
+	expect(noticed(() => void (items.records = new Map(items.records)))).toBe(
+		true
+	);
 	act(() => root.unmount());
 
 	const lists = vaultLists();
@@ -98,7 +116,7 @@ it('the lists hold folders, places and collections, and notice their changes', (
 		},
 		{
 			orgId: 'o1',
-			name: 'Nordlicht',
+			name: 'Südlicht',
 			nodes: [{ id: 'c2', parentId: null, name: 'Betrieb' }],
 		},
 	]);

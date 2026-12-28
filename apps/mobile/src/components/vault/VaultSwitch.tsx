@@ -56,7 +56,18 @@ export function VaultSwitch({
 	);
 }
 
-type Group = { key: string; title?: string; sub?: string; data: ScopeChoice[] };
+// `org`: whose collections, unset for the own ones and everything else.
+type Org = { id: string; name: string };
+type Group = {
+	key: string;
+	title?: string;
+	sub?: string;
+	org?: Org;
+	data: ScopeChoice[];
+};
+
+// Of the sheet's 70 % of the screen, its borders, header and padding.
+const SHEET_FRAME = 58;
 
 const ICONS: Record<Scope['kind'], LucideIcon> = {
 	all: Layers,
@@ -110,6 +121,10 @@ function Choices({
 				key: `collections ${group.orgId}`,
 				title: i ? undefined : t('vault.collections'),
 				sub: group.name ?? t('vault.ownCollections'),
+				org:
+					group.orgId === null
+						? undefined
+						: { id: group.orgId, name: group.name ?? '' },
 				data: group.rows,
 			})),
 		];
@@ -118,14 +133,15 @@ function Choices({
 	}, [version, locale]);
 	const chosen = scopeKey(current);
 	return (
-		// The sheet scrolls its content itself. The list has its own height
-		// below the sheet's 70 %, so it renders only the rows in view; without
-		// the context React Native does not warn about the nesting.
+		// The sheet scrolls its content itself. The list is never higher than
+		// the sheet's inside, so only the list scrolls and it renders only the
+		// rows in view; without the context React Native does not warn about
+		// the nesting.
 		<ScrollView.Context.Provider value={null}>
 			<SectionList
 				sections={groups}
 				keyExtractor={(c) => scopeKey(c.scope)}
-				style={{ maxHeight: height * 0.6 }}
+				style={{ maxHeight: height * 0.7 - SHEET_FRAME }}
 				nestedScrollEnabled
 				initialNumToRender={16}
 				stickySectionHeadersEnabled={false}
@@ -135,9 +151,10 @@ function Choices({
 						{!!section.sub && <Heading text={section.sub} sub />}
 					</>
 				)}
-				renderItem={({ item }) => (
+				renderItem={({ item, section }) => (
 					<Choice
 						choice={item}
+						org={section.org}
 						current={scopeKey(item.scope) === chosen}
 						onPress={() => onChoose(item.scope)}
 					/>
@@ -161,32 +178,54 @@ function Heading({ text, sub = false }: { text: string; sub?: boolean }) {
 	);
 }
 
+/// A vault and a collection can have the same name, and so can the
+/// collections of two orgs: the kind and the org tell them apart.
+function rowLabel({ scope, path, count }: ScopeChoice, org?: Org) {
+	const params = { path, count: String(count), org: org?.name ?? '' };
+	switch (scope.kind) {
+		case 'vault':
+			return t('vault.vaultRow', params);
+		case 'folder':
+			return t('vault.folderRow', params);
+		case 'collection':
+			return t(
+				org ? 'vault.orgCollectionRow' : 'vault.collectionRow',
+				params
+			);
+		default:
+			return `${path}, ${count}`;
+	}
+}
+
 // Deeper levels keep this indent, so their names stay readable; the
 // accessible name has the whole path.
 const MAX_INDENT = 5;
 
 function Choice({
-	choice: { scope, name, path, level, count, icon },
+	choice,
+	org,
 	current,
 	onPress,
 }: {
 	choice: ScopeChoice;
+	org?: Org;
 	current: boolean;
 	onPress: () => void;
 }) {
+	const { scope, name, path, level, count, icon } = choice;
 	const color = useColor('text-fg');
 	const Icon = ICONS[scope.kind];
 	return (
 		<Pressable
 			role="button"
-			aria-label={`${path}, ${count}`}
+			aria-label={rowLabel(choice, org)}
 			aria-current={current}
 			onPress={onPress}
 			className={`mb-0.5 min-h-12 flex-row items-center gap-3 rounded-xl pr-3 ${current ? 'bg-line' : ''}`}
 			style={{ paddingLeft: 12 + 16 * Math.min(level, MAX_INDENT) }}
 			testID={
 				scope.kind === 'folder' || scope.kind === 'collection'
-					? `scope-${scope.kind}-${path}`
+					? `scope-${scope.kind}-${org ? `${org.id}-` : ''}${path}`
 					: `scope-${name}`
 			}
 		>

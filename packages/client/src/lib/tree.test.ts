@@ -1,5 +1,12 @@
 import { expect, test } from 'vitest';
-import { countIn, pathOf, pathOptions, subtree, toTree } from './tree';
+import {
+	countIn,
+	pathOf,
+	placesPerVault,
+	pathOptions,
+	subtree,
+	toTree,
+} from './tree';
 
 const node = (id: string, parentId: string | null, name = id) => ({
 	id,
@@ -100,4 +107,22 @@ test('entries are counted per node with its sublevels, each once, unknown and ci
 		lost: 1,
 		x: 1,
 	});
+});
+
+test('places are grouped per vault, an entry without a folder with none', () => {
+	const entry = (id: string, vaultId: string) => ({ id, vaultId });
+	expect(
+		placesPerVault(
+			[entry('1', 'v1'), entry('2', 'v2'), entry('3', 'v1')],
+			new Map([
+				['1', { folderId: 'a' }],
+				['2', { folderId: null }],
+			])
+		)
+	).toEqual(
+		new Map([
+			['v1', [['a'], []]],
+			['v2', [[]]],
+		])
+	);
 });
