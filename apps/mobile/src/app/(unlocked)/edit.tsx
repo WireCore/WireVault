@@ -45,6 +45,7 @@ import {
 	FIELD_TYPES,
 	canEdit,
 	conflictName,
+	folderChoice,
 	keepDraft,
 	newField,
 	saveAndMove,
@@ -62,7 +63,7 @@ import { selectLists } from '../../lib/vaultData';
 
 const selectReadOnly = (c: typeof compat) => c.readOnly;
 const selectOffline = (o: typeof offline) => o.on;
-// The folder sheet's last row; no folder has this id.
+// The folder sheet's row for a new one; no folder has this id.
 const NEW_FOLDER = 'new';
 // A JSON round trip: plain objects for the core, no `undefined`.
 const plain = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -193,14 +194,15 @@ export default function EditItem() {
 	);
 
 	const folders = items.vaults.find((v) => v.id === vaultId)?.folders ?? [];
-	// Offline the choice does not count: places never wait for the server.
-	// One that is gone meanwhile is none.
-	const folderId =
-		off || chosen === undefined
-			? undefined
-			: folders.some((f) => f.id === chosen)
-				? chosen
-				: null;
+	const { counts: folderId, sent: sentFolder } = folderChoice(
+		chosen,
+		folders,
+		{
+			own: vaultId === entry?.vaultId,
+			isNew: entry?.revision === 0,
+			off,
+		}
+	);
 	const place =
 		entry && vaultId === entry.vaultId ? items.placeOf(entry.id) : null;
 	const shownFolder = folderId === undefined ? place : folderId;
@@ -366,23 +368,40 @@ export default function EditItem() {
 			await cryptoApi.validateItem(item);
 			const base = entry!.item;
 			current = entry!;
+			let moved = false;
 			const saved = await saveAndMove(
 				items,
 				entry!,
 				item,
 				vaultId,
-				folderId,
+				sentFolder,
 				(s) => {
 					current = s;
 					setEntry(s);
-					setDraft(plain(s.item));
+					// Told again when only its place failed: what was typed
+					// during the move stays.
+					const before = moved ? start.current : null;
+					moved = true;
+					setDraft((d) =>
+						before !== null && JSON.stringify(d) !== before
+							? d
+							: plain(s.item)
+					);
 					start.current = JSON.stringify(s.item);
 				}
 			);
 			void useHealthStore().checkSaved(saved.id, saved.item, base);
+			if (saved.conflicts?.length)
+				items.conflicts.set(saved.id, saved.conflicts);
+			// Offline the choice was not sent: said, and kept for later.
+			if (
+				sentFolder === undefined &&
+				folderId !== undefined &&
+				folderId !== items.placeOf(saved.id)
+			)
+				throw new Error('MOVE_PLACE_FAILED');
 			leave();
 			if (saved.conflicts?.length) {
-				items.conflicts.set(saved.id, saved.conflicts);
 				router.replace(`/conflict/${saved.id}`);
 			} else if (isNew) router.replace(`/item/${saved.id}`);
 			else router.back();
@@ -634,8 +653,9 @@ export default function EditItem() {
 				open={sheet === 'folder'}
 				title={t('organize.folder')}
 				options={[
-					...folderOptions,
+					folderOptions[0],
 					{ value: NEW_FOLDER, label: t('organize.folderNew') },
+					...folderOptions.slice(1),
 				]}
 				chosen={shownFolder ?? ''}
 				onClose={() => setSheet(null)}

@@ -156,6 +156,12 @@ async function send({ mode, area, id, parentId }: NodeEdit, name: string) {
 		mode === 'rename' ? live!.parentId : parentId,
 		live ? undefined : id
 	);
+	if (live) return;
+	// Stored by an earlier try whose answer was lost, it still has what was
+	// typed then.
+	const made = data.collectionNodes(area.scope).find((n) => n.id === id);
+	if (made && (made.name !== name || (made.parentId ?? null) !== parentId))
+		await data.saveCollection(area.scope, id, name, parentId);
 }
 
 // Gone or changed elsewhere, so what is shown here is old.
@@ -174,8 +180,11 @@ export async function saveNode(edit: NodeEdit) {
 	try {
 		await send(edit, name);
 	} catch (error) {
-		if (STALE.includes(errorCode(error) ?? (error as Error).message))
-			await loadVault();
-		throw error;
+		const code = errorCode(error) ?? (error as Error).message;
+		if (STALE.includes(code)) await loadVault();
+		// The server's word for what the client calls ITEM_NOT_FOUND.
+		throw code === 'IT-NF'
+			? new Error('ITEM_NOT_FOUND', { cause: error })
+			: error;
 	}
 }

@@ -113,7 +113,8 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   choose the folder in the vault, M-Eintrag shows the place under the title
   and puts the entry into collections. Entries shared one by one have
   neither. All of this needs the server: offline the actions are off and
-  say so, an entry made offline goes to the top level of its vault.
+  say so, an entry made offline goes to the top level of its vault. A folder
+  chosen for an existing entry just before is not sent; saving says so.
 - **Offline copy:** as in the desktop app, the server's sync answer and the
   own keys (`/api/v1/sync`, `/api/v1/keys/me`, exactly as sent, so sealed)
   are kept per account in the app's SQLite database. Without the server the

@@ -177,6 +177,24 @@ export function conflictName(
 	return id;
 }
 
+/// The folder `chosen` in the editor (null: none, undefined: not chosen),
+/// as it stands now. `counts`: as a change of the entry; `sent`: with a
+/// save, nothing offline, as places never wait for the server. A choice
+/// deleted elsewhere leaves an entry in its `own` vault where it lies; a new
+/// one, or one that changes its vault, goes to the top level.
+export function folderChoice(
+	chosen: string | null | undefined,
+	folders: { id: string }[],
+	{ own, isNew, off }: { own: boolean; isNew: boolean; off: boolean }
+) {
+	const gone = !!chosen && !folders.some((f) => f.id === chosen);
+	const now = gone ? (own && !isNew ? undefined : null) : chosen;
+	return {
+		counts: off && isNew ? undefined : now,
+		sent: off ? undefined : now,
+	};
+}
+
 type Writer = {
 	items: Map<string, DecryptedItem>;
 	placeOf: (id: string) => string | null;

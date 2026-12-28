@@ -11,6 +11,7 @@ import {
 	conflictName,
 	draftFor,
 	emptyValue,
+	folderChoice,
 	keepDraft,
 	newField,
 	saveAndMove,
@@ -136,6 +137,35 @@ describe('editing', () => {
 				conflictName(it_, id, names)
 			)
 		).toEqual(['Titel', 'Typ', 'Zugang', 'Passwort', 'gone']);
+	});
+
+	it('folder choice: what counts as a change and what a save sends', () => {
+		const at = (
+			chosen: string | null | undefined,
+			over: Partial<{ own: boolean; isNew: boolean; off: boolean }> = {}
+		) => {
+			const { counts, sent } = folderChoice(chosen, [{ id: 'f1' }], {
+				own: true,
+				isNew: false,
+				off: false,
+				...over,
+			});
+			return [counts, sent];
+		};
+		expect(at('f1')).toEqual(['f1', 'f1']);
+		expect(at(null)).toEqual([null, null]);
+		expect(at(undefined)).toEqual([undefined, undefined]);
+		// Deleted elsewhere: the entry stays where it lies; in another vault
+		// or as a new one it goes to the top level.
+		expect(at('gone')).toEqual([undefined, undefined]);
+		expect(at('gone', { own: false })).toEqual([null, null]);
+		expect(at('gone', { isNew: true })).toEqual([null, null]);
+		// Offline nothing is sent, but an existing entry's choice is kept.
+		expect(at('f1', { off: true })).toEqual(['f1', undefined]);
+		expect(at('f1', { off: true, isNew: true })).toEqual([
+			undefined,
+			undefined,
+		]);
 	});
 
 	describe('saveAndMove: the entry, then its vault, then its folder', () => {

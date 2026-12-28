@@ -496,6 +496,11 @@ const ERRORS = new Set([
 	'COLLECTION_CYCLE',
 	'ORG_META_UNREADABLE',
 	'META_LOCKED',
+	'DATA_VAULT_LOCKED',
+	'TEAM_KEY_NOT_READY',
+	'DV-EX',
+	'DV-ROLE',
+	'WC-SUS',
 ]);
 
 /// What a screen says about a failure: the core's and the client's codes

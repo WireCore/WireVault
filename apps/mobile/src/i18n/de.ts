@@ -390,6 +390,16 @@ export const de = {
 		'Ordner und Collections dieses Eintrags lassen sich auf diesem Gerät nicht lesen. Damit nichts verloren geht, kannst du sie hier nicht ändern.',
 	'edit.errors.META_LOCKED':
 		'Die persönlichen Collections dieses Eintrags sind gesperrt, bis du deinen alten Schlüssel zurückholst.',
+	'edit.errors.DATA_VAULT_LOCKED':
+		'Deine eigenen Typen und Collections sind noch mit deinem alten Kontoschlüssel gesperrt. Hol sie in der Web-App unter „Gesperrte Daten“ zurück.',
+	'edit.errors.TEAM_KEY_NOT_READY':
+		'Die Eintragstypen und Collections der Organisation sind noch nicht verfügbar: Der Schlüssel des Teams „Alle Mitglieder“ ist auf diesem Gerät noch nicht bereit. Versuche es später noch einmal.',
+	'edit.errors.DV-EX':
+		'Den Datentresor gibt es, er lässt sich auf diesem Gerät aber noch nicht öffnen.',
+	'edit.errors.DV-ROLE':
+		'Nur Owner und Admins ändern die Vorlagen und Collections der Organisation.',
+	'edit.errors.WC-SUS':
+		'WireCloud hat diesen Bereich gesperrt: Du kannst lesen und exportieren, aber nichts ändern.',
 	'edit.fieldTypes.text': 'Text',
 	'edit.fieldTypes.concealed': 'Verborgener Text',
 	'edit.fieldTypes.url': 'URL',

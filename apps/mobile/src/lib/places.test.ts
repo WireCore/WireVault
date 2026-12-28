@@ -1,3 +1,4 @@
+import { ApiError } from '@wirevault/client/lib/errors';
 import { useDataStore } from '@wirevault/client/stores/data';
 import { useItemsStore, type VaultInfo } from '@wirevault/client/stores/items';
 import { createPinia, setActivePinia } from 'pinia';
@@ -348,6 +349,44 @@ describe('collections', () => {
 				saveNode(edit({ area: OWN, ...over }))
 			).rejects.toThrow('ITEM_NOT_FOUND');
 		expect(save).not.toHaveBeenCalled();
+	});
+
+	it.each(['rename', 'move', 'delete'] as const)(
+		'%s of one the server no longer has: says so and reloads',
+		async (mode) => {
+			const gone = new ApiError('IT-NF', 404);
+			saves().mockRejectedValue(gone);
+			vi.spyOn(useDataStore(), 'deleteCollection').mockRejectedValue(
+				gone
+			);
+			await expect(
+				saveNode(edit({ mode, area: OWN, id: 'm' }))
+			).rejects.toMatchObject({
+				message: 'ITEM_NOT_FOUND',
+				cause: gone,
+			});
+			expect(useItemsStore().load).toHaveBeenCalledOnce();
+		}
+	);
+
+	it('a second try after a lost answer stores what was corrected since', async () => {
+		// The first try is there; the store finds it (IT-EX) and leaves it.
+		const save = saves().mockImplementationOnce(async () => {
+			collection('new', 'Neu', 'k');
+			return 'new';
+		});
+		await saveNode(edit({ area: OWN, name: 'Neuer', parentId: 'p' }));
+		expect(save).toHaveBeenCalledTimes(2);
+		expect(save).toHaveBeenLastCalledWith(OWN.scope, 'new', 'Neuer', 'p');
+	});
+
+	it('a new one stored as typed is sent once', async () => {
+		const save = saves().mockImplementationOnce(async () => {
+			collection('new', 'Neu');
+			return 'new';
+		});
+		await saveNode(edit({ area: OWN }));
+		expect(save).toHaveBeenCalledOnce();
 	});
 
 	it('deletes through the store', async () => {

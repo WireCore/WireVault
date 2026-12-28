@@ -362,6 +362,16 @@ export const en: Record<keyof typeof de, string> = {
 		'The folder and collections of this item cannot be read on this device. So that nothing is lost, you cannot change them here.',
 	'edit.errors.META_LOCKED':
 		'The personal collections of this item are locked until you restore your old key.',
+	'edit.errors.DATA_VAULT_LOCKED':
+		'Your own types and collections are still locked with your old account key. Bring them back in the web app under “Locked data”.',
+	'edit.errors.TEAM_KEY_NOT_READY':
+		"The organisation's item types and collections are not available yet: the key of the team “All members” is not ready on this device. Try again later.",
+	'edit.errors.DV-EX':
+		'The data vault exists but cannot be opened on this device yet.',
+	'edit.errors.DV-ROLE':
+		'Only owners and admins change the templates and collections of the organisation.',
+	'edit.errors.WC-SUS':
+		'WireCloud has suspended this area: you can read and export, but not change anything.',
 	'edit.fieldTypes.text': 'Text',
 	'edit.fieldTypes.concealed': 'Hidden text',
 	'edit.fieldTypes.url': 'URL',
