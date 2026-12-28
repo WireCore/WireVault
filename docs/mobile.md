@@ -106,6 +106,14 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   to all items. The search finds an entry by the name of its folder and of
   its collections. The former personal folders are converted by the web and
   desktop app only; until then the app shows their entries just in the vault.
+  The plus at "Tresore" and "Collections" makes a new one, "⋯" at a row one
+  below it, renames, moves or deletes it (with its sublevels; the entries
+  stay). The actions of folders need the right to edit the vault, those of an
+  organisation's collections the right to edit there. M-Bearbeiten and M-Neu
+  choose the folder in the vault, M-Eintrag shows the place under the title
+  and puts the entry into collections. Entries shared one by one have
+  neither. All of this needs the server: offline the actions are off and
+  say so, an entry made offline goes to the top level of its vault.
 - **Offline copy:** as in the desktop app, the server's sync answer and the
   own keys (`/api/v1/sync`, `/api/v1/keys/me`, exactly as sent, so sealed)
   are kept per account in the app's SQLite database. Without the server the
