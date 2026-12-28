@@ -210,30 +210,31 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
     concurrent requests one after another on its own thread, so they overlap
     and only the counts compare directly.
 
-    | Value (first: `pm clear`, connect; later: restart)                                      | first                                        | later                                          |
-    | --------------------------------------------------------------------------------------- | -------------------------------------------- | ---------------------------------------------- |
-    | `to-list`                                                                               | 20 922                                       | 24 799                                         |
-    | PSS (kB, 10 s after the list)                                                           | 340 965                                      | 326 810                                        |
-    | `marks.list`                                                                            | 23 040                                       | 24 799                                         |
-    | `marks.offer-open` / `offer-close`                                                      | 656 / 2 764                                  | –                                              |
-    | `spans.load` (`items.load()`)                                                           | 20 158                                       | 21 165                                         |
-    | `spans.sync` (`/api/v1/sync` through the copy)                                          | 3 993                                        | 4 398                                          |
-    | `spans.copy-write` (the copy's `setValue`)                                              | 532                                          | 2 896                                          |
-    | `calls.openItemKey` (n / ms)                                                            | 10 000 / 47.1 M                              | 10 000 / 48.0 M                                |
-    | `calls.openItem` (n / ms)                                                               | 10 000 / 38.1 M                              | 10 000 / 36.8 M                                |
-    | `calls.unlockAccount` (n / ms)                                                          | 1 / 307                                      | 1 / 316                                        |
-    | `calls.deriveUserDataKey` (n / ms)                                                      | 1 / 10                                       | 1 / 2                                          |
-    | `calls.proveKeyPossession` (n / ms)                                                     | 1 / 3                                        | 1 / 1                                          |
-    | `calls.publicKeyOf` (n / ms)                                                            | 1 / 4                                        | 1 / 8                                          |
-    | `calls.sha256` (n / ms)                                                                 | 1 / 2                                        | –                                              |
-    | `calls.unwrapVaultKey` (n / ms)                                                         | 2 / 2                                        | 2 / 2                                          |
-    | `calls.openVaultName` (n / ms)                                                          | 2 / 2                                        | 2 / 1                                          |
-    | `bridge` (n / ms)                                                                       | 20 009 / 82.1 M                              | 20 008 / 87.8 M                                |
-    | nach T2 (batch): `to-list` / PSS / load / bridge n                                      | 12 728 / 269 843 / 11 859 / 47               | 16 128 / 288 077 / 11 785 / 46                 |
-    | nach T3, taken back (copy after the answer): `to-list` / PSS / load / sync / copy-write | 12 997 / 279 210 / 11 982 / 694 / 277        | 17 588 / 271 782 / 12 710 / 1 059 / 3 502      |
-    | nach T4, taken back (raw items): `to-list` / PSS / load / bridge n                      | 12 055 / 289 903 / 10 572 / 47               | 16 138 / 296 383 / 10 799 / 46                 |
-    | Ende, emulator up for hours: `to-list` / PSS / load / sync / copy-write / bridge n      | 14 341 / 290 065 / 13 159 / 4 357 / 778 / 47 | 20 325 / 280 063 / 15 201 / 5 644 / 3 810 / 46 |
-    | Ende, after a cold boot: `to-list` / PSS / load / sync / copy-write / bridge n          | 7 157 / 271 625 / 6 623 / 2 071 / 300 / 47   | 9 399 / 246 400 / 6 972 / 2 573 / 1 354 / 46   |
+    | Value (first: `pm clear`, connect; later: restart)                                                         | first                                        | later                                          |
+    | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------- | ---------------------------------------------- |
+    | `to-list`                                                                                                  | 20 922                                       | 24 799                                         |
+    | PSS (kB, 10 s after the list)                                                                              | 340 965                                      | 326 810                                        |
+    | `marks.list`                                                                                               | 23 040                                       | 24 799                                         |
+    | `marks.offer-open` / `offer-close`                                                                         | 656 / 2 764                                  | –                                              |
+    | `spans.load` (`items.load()`)                                                                              | 20 158                                       | 21 165                                         |
+    | `spans.sync` (`/api/v1/sync` through the copy)                                                             | 3 993                                        | 4 398                                          |
+    | `spans.copy-write` (the copy's `setValue`)                                                                 | 532                                          | 2 896                                          |
+    | `calls.openItemKey` (n / ms)                                                                               | 10 000 / 47.1 M                              | 10 000 / 48.0 M                                |
+    | `calls.openItem` (n / ms)                                                                                  | 10 000 / 38.1 M                              | 10 000 / 36.8 M                                |
+    | `calls.unlockAccount` (n / ms)                                                                             | 1 / 307                                      | 1 / 316                                        |
+    | `calls.deriveUserDataKey` (n / ms)                                                                         | 1 / 10                                       | 1 / 2                                          |
+    | `calls.proveKeyPossession` (n / ms)                                                                        | 1 / 3                                        | 1 / 1                                          |
+    | `calls.publicKeyOf` (n / ms)                                                                               | 1 / 4                                        | 1 / 8                                          |
+    | `calls.sha256` (n / ms)                                                                                    | 1 / 2                                        | –                                              |
+    | `calls.unwrapVaultKey` (n / ms)                                                                            | 2 / 2                                        | 2 / 2                                          |
+    | `calls.openVaultName` (n / ms)                                                                             | 2 / 2                                        | 2 / 1                                          |
+    | `bridge` (n / ms)                                                                                          | 20 009 / 82.1 M                              | 20 008 / 87.8 M                                |
+    | nach T2 (batch): `to-list` / PSS / load / bridge n                                                         | 12 728 / 269 843 / 11 859 / 47               | 16 128 / 288 077 / 11 785 / 46                 |
+    | nach T3, taken back (copy after the answer): `to-list` / PSS / load / sync / copy-write                    | 12 997 / 279 210 / 11 982 / 694 / 277        | 17 588 / 271 782 / 12 710 / 1 059 / 3 502      |
+    | nach T4, taken back (raw items): `to-list` / PSS / load / bridge n                                         | 12 055 / 289 903 / 10 572 / 47               | 16 138 / 296 383 / 10 799 / 46                 |
+    | Ende, emulator up for hours: `to-list` / PSS / load / sync / copy-write / bridge n                         | 14 341 / 290 065 / 13 159 / 4 357 / 778 / 47 | 20 325 / 280 063 / 15 201 / 5 644 / 3 810 / 46 |
+    | Ende, after a cold boot: `to-list` / PSS / load / sync / copy-write / bridge n                             | 7 157 / 271 625 / 6 623 / 2 071 / 300 / 47   | 9 399 / 246 400 / 6 972 / 2 573 / 1 354 / 46   |
+    | with folders and collections, emulator up for hours: `to-list` / PSS / load / sync / copy-write / bridge n | 7 973 / 277 273 / 7 396 / 2 841 / 396 / 47   | 10 464 / 304 959 / 7 548 / 3 105 / 1 684 / 46  |
 
     The row "nach T2": built with the commit "flush batched core requests on
     settled microtasks instead of a timer" (median of 3 each, 2026-12-26);
@@ -253,6 +254,11 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
     factor of two, so only rows measured in the same state compare; the
     earlier rows were measured without noting it, on an emulator that kept
     running between the measurements.
+
+    The row "with folders and collections": built with the commit "line up
+    the headings and boxes in the folder and collection sheets" (median of 3
+    each, 2026-12-28); that vault has no folders. From the tap to the open
+    search it took about 2.3 seconds (median of 3).
 
     PSS per run, min–max in kB (the medians alone hide the spread):
 
