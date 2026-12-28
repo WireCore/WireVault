@@ -178,11 +178,11 @@ async function openItem(title) {
 	);
 	await until('detail', () => exists('[data-testid="item-detail"]'));
 }
-// A field's value in the item view (its label is the first child).
+// A field's value in the item view: beside the buttons, below the label.
 const shown = (id) =>
 	b.execute(
 		(s) =>
-			[...document.querySelector(s).children]
+			[...document.querySelector(s).firstElementChild.children]
 				.slice(1)
 				.map((e) => e.innerText)
 				.join('\n')

@@ -30,6 +30,8 @@ const THIRD = 'third@example.test';
 const ORG = 'Team-Org-Marker';
 const TEAM = 'Team-Marker';
 const VAULT = 'Team-Vault-Marker';
+// Its row without the hint: only the name and the number of its entries.
+const VAULT_ROW = /^Team-Vault-Marker\s*\d*$/;
 const ITEM = 'Team-Item-Marker';
 const PASSWORD_1 = 'Old-Pw!4f7Qz9Lm2Xv-one';
 const PASSWORD_2 = 'Old-Pw!4f7Qz9Lm2Xv-two';
@@ -217,9 +219,9 @@ test('A removes C from the team: C loses access at once, B rotates while A is bl
 	await expect(group(b).getByTestId('rotation-status')).toHaveCount(0, {
 		timeout: 60_000,
 	});
-	await expect(
-		group(b).getByRole('button', { name: VAULT, exact: true })
-	).toBeVisible({ timeout: 60_000 });
+	await expect(group(b).getByRole('button', { name: VAULT_ROW })).toBeVisible(
+		{ timeout: 60_000 }
+	);
 	await expect(b.getByText('Rotation recommended')).toHaveCount(0);
 	await expect(b.getByText(/Rotation running/)).toHaveCount(0);
 	await b.unroute('**/api/v1/vaults/*/rotation/items**');
@@ -238,7 +240,7 @@ test('A removes C from the team: C loses access at once, B rotates while A is bl
 		.toMatchObject({ keyId: 2, stale: false });
 	await begin(a);
 	await expect(
-		group(a).getByRole('button', { name: VAULT, exact: true })
+		group(a).getByRole('button', { name: VAULT_ROW })
 	).toBeVisible();
 	await expect(a.getByText('Rotation recommended')).toHaveCount(0);
 });
