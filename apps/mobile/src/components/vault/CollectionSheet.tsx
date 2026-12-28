@@ -150,7 +150,7 @@ export function Collections({
 										onCheckedChange={(on) =>
 											void toggle(c.value, on)
 										}
-										className="min-h-12"
+										className="min-h-12 items-center"
 										testID={`assign-${c.label}`}
 									>
 										{c.label}

@@ -354,14 +354,14 @@ function Heading({
 			role="heading"
 			variant="muted"
 			numberOfLines={1}
-			className={`px-3 pb-1 text-[13px] ${sub ? 'pt-1' : 'pt-3 font-sans-semibold'} ${add ? 'flex-1' : ''}`}
+			className={`px-3 text-[13px] ${sub ? 'py-1' : 'font-sans-semibold'} ${add ? 'flex-1' : sub ? '' : 'pb-1 pt-3'}`}
 		>
 			{text}
 		</Text>
 	);
 	if (!add) return heading;
 	return (
-		<View className="flex-row items-end">
+		<View className="flex-row items-center">
 			{heading}
 			<IconButton
 				icon={Plus}
