@@ -2308,17 +2308,23 @@ export const useItemsStore = defineStore('items', () => {
 		return key?.writable ? key : undefined;
 	};
 
+	/// Says from now on whether it is still the same unlock: false after a
+	/// lock, whoever unlocks next.
+	function unlockCheck() {
+		const mine = epoch;
+		return () => mine === epoch;
+	}
+
 	/// For `lib/transfer` only: the key handles of the loaded vaults and items.
 	/// `alive` turns false when the vault is locked.
 	function transferContext() {
-		const mine = epoch;
 		return {
 			// Imports seal new items: only vaults with a write key.
 			vaultKeys: new Map([...vaultKeys].filter(([, k]) => k.writable)),
 			itemKeys,
 			dataKey,
 			userId: userId(),
-			alive: () => mine === epoch,
+			alive: unlockCheck(),
 		};
 	}
 
@@ -2930,6 +2936,7 @@ export const useItemsStore = defineStore('items', () => {
 		moveFolder,
 		deleteFolder,
 		clear,
+		unlockCheck,
 		transferContext,
 		userDataKey,
 		vaultKey,

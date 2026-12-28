@@ -290,6 +290,35 @@ test('ensureDataVault creates once, an org one together with its all-members gra
 	expect(api.createGrant).not.toHaveBeenCalled();
 });
 
+test('locked while the data vault is made: nothing goes into that of the next account', async () => {
+	const items = useItemsStore();
+	await items.load();
+	api.createItem.mockResolvedValue({ revision: 1 });
+	api.createVault.mockImplementationOnce(async (body: { id: string }) => {
+		items.clear();
+		useSessionStore().user = { id: 'u2', email: 'b@b.c' };
+		server.vaults = [
+			vaultDto({ id: 'v9' }),
+			vaultDto({ id: 'd9', data: true }),
+		];
+		await items.load();
+		return vaultDto({ id: body.id, data: true });
+	});
+	await expect(
+		useDataStore().saveCollection(user, null, 'Mine', null, 'c1')
+	).rejects.toThrow('NOT_LOADED');
+	// Or a moment earlier, while the record is checked.
+	crypto.dataRecordToJson.mockImplementationOnce(async () => {
+		items.clear();
+		await items.load();
+		return '{}';
+	});
+	await expect(
+		useDataStore().saveCollection(user, null, 'Mine', null, 'c1')
+	).rejects.toThrow('NOT_LOADED');
+	expect(api.createItem).not.toHaveBeenCalled();
+});
+
 test('no org data vault without a ready, current all-members team key', async () => {
 	const all = teams.list[0];
 	const key = all.key!;

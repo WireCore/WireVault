@@ -102,6 +102,7 @@ export const useDataStore = defineStore('data', () => {
 		if (!found && scope.kind === 'user' && items.locked.some((v) => v.data))
 			throw new Error('DATA_VAULT_LOCKED');
 		if (!found) {
+			const alive = items.unlockCheck();
 			await items
 				.createDataVault(orgIdOf(scope) ?? undefined)
 				.catch((error: unknown) => {
@@ -109,6 +110,8 @@ export const useDataStore = defineStore('data', () => {
 					if (errorCode(error) !== 'DV-EX') throw error;
 				});
 			await items.load();
+			// Locked meanwhile: what is loaded now may be another account's.
+			if (!alive()) throw new Error('NOT_LOADED');
 			found = vaultOf(scope);
 			// It exists, but does not open here (yet).
 			if (!found) throw new Error('DV-EX');
@@ -142,8 +145,10 @@ export const useDataStore = defineStore('data', () => {
 		if (current?.deletedAt) throw new Error('ITEM_NOT_FOUND');
 		// A plain copy the worker can receive (editor drafts are reactive).
 		const record = JSON.parse(JSON.stringify(draft)) as DataRecordJs;
+		const alive = items.unlockCheck();
 		// Checked before anything is created, sealed or sent.
 		await crypto.dataRecordToJson(record);
+		if (!alive()) throw new Error('NOT_LOADED');
 		const vaultId = await ensureDataVault(scope);
 		try {
 			return (

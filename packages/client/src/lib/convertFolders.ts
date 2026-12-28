@@ -62,9 +62,9 @@ export function convertFolders(): Promise<{ left: number }> {
 		![...items.metas.values()].some((m) => m.folderId)
 	)
 		return Promise.resolve({ left: 0 });
-	const context = items.transferContext();
+	const unlocked = items.unlockCheck();
 	// A new account key reseals all metas and folders: not at the same time.
-	const alive = () => context.alive() && !vault.accountRotating;
+	const alive = () => unlocked() && !vault.accountRotating;
 	const run = {
 		alive,
 		result: convert(alive).finally(() => {
@@ -93,14 +93,16 @@ async function convert(alive: () => boolean) {
 
 	// The levels down to an old folder. One that went already (an entry that
 	// was out of reach until now) is found by its id where it went to.
-	const pathTo = (id: string) =>
-		[
-			old,
-			...privateVaults().map((v) => v.folders),
-			data.collectionNodes(USER),
-		]
-			.map((nodes) => pathOf<Node>(id, nodes))
-			.find((path) => path.length);
+	function pathTo(id: string): Node[] | undefined {
+		const path = pathOf<Node>(id, old);
+		if (path.length) return path;
+		for (const v of privateVaults()) {
+			const moved = pathOf(id, v.folders);
+			if (moved.length) return moved;
+		}
+		const collection = pathOf(id, data.collectionNodes(USER));
+		return collection.length ? collection : undefined;
+	}
 	/// The entries still in an old folder, by folder. A folder that is known
 	/// nowhere was deleted long ago: that is the top level.
 	function waiting() {
@@ -205,11 +207,17 @@ async function convert(alive: () => boolean) {
 				: {}
 		);
 
+	// Not moved to another folder since the run began: that one is for the
+	// next run.
+	const planned = (id: string, folderId: string) =>
+		items.metas.get(id)?.folderId === folderId;
+
 	async function assign(
 		id: string,
 		folderId: string,
 		vaultId: string | null
 	) {
+		if (!planned(id, folderId)) return;
 		if (!vaultId)
 			return clear(
 				id,
@@ -240,7 +248,7 @@ async function convert(alive: () => boolean) {
 			const made = new Map<string | null, boolean>();
 			for (const id of ids) {
 				const target = targetOf(id);
-				if (target === undefined) continue;
+				if (target === undefined || !planned(id, folderId)) continue;
 				// It keeps the place it has.
 				if (target && items.placeOf(id)) {
 					await step(target, () => clear(id, folderId, []));
@@ -301,8 +309,8 @@ async function convert(alive: () => boolean) {
 	try {
 		await entries();
 		await leftovers();
-	} catch (error) {
-		if (!(error instanceof Ended)) throw error;
+	} catch {
+		// Ended, or an error nobody expected: what is left waits.
 	}
 	return { left: alive() ? count() : before };
 }

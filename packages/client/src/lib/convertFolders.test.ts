@@ -956,3 +956,69 @@ test('many entries go in portions, so the requests of the user still pass', asyn
 	await vi.advanceTimersByTimeAsync(2_000);
 	expect(await run).toEqual({ left: 0 });
 });
+
+test('an entry moved to another folder during the run waits for the next one', async () => {
+	addFolder('a');
+	addFolder('b');
+	addEntry('p1', 'v1', 'a');
+	addEntry('p2', 'v1', 'a');
+	addEntry('w1', 'o1', 'a');
+	const items = await open();
+	// While `p1` is under way, before `p2` and `w1`.
+	before = (w) => {
+		if (w !== 'meta p1') return;
+		for (const id of ['p2', 'w1']) items.metas.get(id)!.folderId = 'b';
+		for (const id of ['p2', 'w1'])
+			put(metas, id, { ...metaOf(id), folderId: 'b' });
+	};
+	// `b`, which is in use now, and both entries.
+	expect(await convertFolders()).toEqual({ left: 3 });
+	expect(placeRow('p2')).toBeNull();
+	expect(metaOf('w1')).toMatchObject({ folderId: 'b', collections: [] });
+	before = () => {};
+	await open();
+	expect(await convertFolders()).toEqual({ left: 0 });
+	expect(['p1', 'p2'].map(placeRow)).toEqual(['a', 'b']);
+	expect(metaOf('w1')).toMatchObject({ folderId: null, collections: ['b'] });
+});
+
+test('locked during the pause, another account unlocks: only its own run writes', async () => {
+	addFolder('a');
+	for (let i = 0; i < 150; i++) addEntry(`w${i}`, 'o1', 'a');
+	const items = await open();
+	vi.useFakeTimers();
+	const first = convertFolders();
+	await vi.advanceTimersByTimeAsync(1_000);
+	expect(writes.length).toBeLessThan(150);
+
+	items.clear();
+	writes = [];
+	useSessionStore().user = { id: 'u2', email: 'b@b.c' };
+	vaults = [vaultDto('v9')];
+	entries = [];
+	folders = [];
+	metas = new Map();
+	places = new Map();
+	addFolder('x');
+	addEntry('p9', 'v9', 'x');
+	await items.load();
+	const second = convertFolders();
+	expect(second).not.toBe(first);
+	expect(await second).toEqual({ left: 0 });
+	const own = ['tree v9', 'place p9', 'meta p9', 'delete x'];
+	expect(writes).toEqual(own);
+	await vi.advanceTimersByTimeAsync(60_000);
+	expect((await first).left).toBeGreaterThan(0);
+	expect(writes).toEqual(own);
+});
+
+test('an unexpected error ends the run without a rejection', async () => {
+	addFolder('a');
+	addEntry('p1', 'v1', 'a');
+	const items = await open();
+	items.placeOf = () => {
+		throw new Error('BUG');
+	};
+	expect(await convertFolders()).toEqual({ left: 2 });
+	expect(writes).toEqual([]);
+});

@@ -18,6 +18,7 @@ const items = vi.hoisted(() => ({
 	records: new Map<string, object>(),
 	locked: [] as object[],
 	load: vi.fn(),
+	unlockCheck: () => () => true,
 	createDataVault: vi.fn(),
 	putRecord: vi.fn(),
 	purgeRecord: vi.fn(),
