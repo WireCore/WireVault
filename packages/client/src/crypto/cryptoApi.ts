@@ -22,6 +22,7 @@ import type {
 	TemplateDefJs,
 	TemplateJs,
 	TotpCodeJs,
+	VaultFoldersJs,
 	WrapJs,
 } from '@wirevault/core-wasm';
 import { createWorkerClient } from './workerClient';
@@ -574,6 +575,25 @@ export function createCryptoApi(call: Call) {
 			version: number,
 			envelope: string
 		) => run<string>('openVaultIcon', vaultKey, vaultId, version, envelope),
+		sealVaultFolders: (
+			vaultKey: number,
+			vaultId: string,
+			version: number,
+			tree: VaultFoldersJs
+		) => run<string>('sealVaultFolders', vaultKey, vaultId, version, tree),
+		openVaultFolders: (
+			vaultKey: number,
+			vaultId: string,
+			version: number,
+			envelope: string
+		) =>
+			run<VaultFoldersJs>(
+				'openVaultFolders',
+				vaultKey,
+				vaultId,
+				version,
+				envelope
+			),
 		deriveUserDataKey: (account: number) =>
 			run<number>('deriveUserDataKey', account),
 		sealUserData: (

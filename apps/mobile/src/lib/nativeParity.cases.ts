@@ -307,6 +307,10 @@ export async function parityCases(step: Step) {
 		R
 	);
 	await step('openDataRecord', [itemKey, sealedRecord, 'd1', 1, 1]);
+	await step('parseDataRecord', [
+		'{"kind":"collection","name":"x","parentId":"c1"}',
+	]);
+	await step('dataRecordToJson', [{ kind: 'collection', name: 'x' }]);
 	const custom = await step('newItemFromTemplate', ['t1', def]);
 	await step('newItemFromTemplate', [
 		't1',
@@ -337,6 +341,29 @@ export async function parityCases(step: Step) {
 	await step('openVaultIcon', [vaultKey, 'v1', 3, icon]);
 	// Sealed as a picture, it does not open as a name.
 	await step('openVaultName', [vaultKey, 'v1', 3, icon]);
+	const child = { id: 'f2', parentId: 'f1', name: 'Büro ✓', later: null };
+	const tree = await step(
+		'sealVaultFolders',
+		[
+			vaultKey,
+			'v1',
+			3,
+			{
+				folders: [{ id: 'f1', parentId: null, name: 'Netz' }, child],
+				later: { x: 1 },
+			},
+		],
+		R
+	);
+	await step('openVaultFolders', [vaultKey, 'v1', 3, tree]);
+	await step('openVaultFolders', [vaultKey, 'v1', 2, tree]);
+	await step('openVaultFolders', [vaultKey, 'v1', 3, name]);
+	await step('sealVaultFolders', [
+		vaultKey,
+		'v1',
+		3,
+		{ folders: [child, child] },
+	]);
 	const dataKey = await step('deriveUserDataKey', [account]);
 	await step('exportKey', [dataKey]);
 	const folder = await step(

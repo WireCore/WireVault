@@ -74,6 +74,13 @@ pub fn vault_icon(vault_id: &str, vault_key_version: u32) -> Vec<u8> {
     )
 }
 
+pub fn vault_folders(vault_id: &str, vault_key_version: u32) -> Vec<u8> {
+    encode(
+        "wirevault/vault-folders/v1",
+        &[vault_id.as_bytes(), &vault_key_version.to_be_bytes()],
+    )
+}
+
 pub fn folder(user_id: &str, folder_id: &str) -> Vec<u8> {
     encode(
         "wirevault/folder/v1",

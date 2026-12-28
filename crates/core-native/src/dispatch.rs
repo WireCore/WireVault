@@ -546,6 +546,21 @@ fn handle(ty: &str, a: &Args) -> Res {
             })?;
             string(String::from_utf8(plain.to_vec()).map_err(|_| code(CoreError::ItemInvalid)))
         }
+        "sealVaultFolders" => {
+            let (vault_id, version) = (a.str(1)?, a.u32(2)?);
+            let tree: item::VaultFolders = a.json(3, CoreError::ItemInvalid)?;
+            let json = Zeroizing::new(item::vault_folders_to_json(&tree).map_err(code)?);
+            string(with_key(s, a.u32(0)?, |k| {
+                cv::seal_vault_folders(k, &json, vault_id, version)
+            }))
+        }
+        "openVaultFolders" => {
+            let (vault_id, version, envelope) = (a.str(1)?, a.u32(2)?, a.str(3)?);
+            let plain = with_key(s, a.u32(0)?, |k| {
+                cv::open_vault_folders(k, envelope, vault_id, version)
+            })?;
+            js_json(&item::parse_vault_folders(&plain).map_err(code)?)
+        }
         "deriveUserDataKey" => insert_with_key(s, a.u32(0)?, |k| Ok(cv::user_data_key(k))),
         "sealUserData" => {
             let kind = user_data_kind(a.str(1)?)?;

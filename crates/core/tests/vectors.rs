@@ -187,6 +187,13 @@ fn aad_new_domain_vectors() {
         );
         assert_eq!(hex::encode(got), c["hex"].as_str().unwrap());
     }
+    for c in a["vault_folders"].as_array().unwrap() {
+        let got = aad::vault_folders(
+            c["vault_id"].as_str().unwrap(),
+            c["version"].as_u64().unwrap() as u32,
+        );
+        assert_eq!(hex::encode(got), c["hex"].as_str().unwrap());
+    }
     for c in a["folder"].as_array().unwrap() {
         let got = aad::folder(c["user_id"].as_str().unwrap(), c["id"].as_str().unwrap());
         assert_eq!(hex::encode(got), c["hex"].as_str().unwrap());

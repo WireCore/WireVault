@@ -18,8 +18,9 @@ use zeroize::Zeroizing;
 
 pub use custom::{
     CollectionDef, DataRecord, Target, TemplateDef, TemplateDefField, TemplateDefSection,
-    change_type, data_record_to_json, missing_required, new_item_from_template, parse_data_record,
-    reconcile, validate_template,
+    VaultFolder, VaultFolders, change_type, data_record_to_json, missing_required,
+    new_item_from_template, parse_data_record, parse_vault_folders, reconcile, validate_template,
+    vault_folders_to_json,
 };
 pub use matching::{MatchMode, PublicSuffix, is_http_downgrade, url_matches};
 pub use merge::{MergeResult, merge};

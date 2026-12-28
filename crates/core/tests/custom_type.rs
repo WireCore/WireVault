@@ -1,9 +1,14 @@
 use serde_json::{Value, json};
 use wirevault_core::CoreError;
+use wirevault_core::crypto::vault::{
+    MAX_SEALED_VAULT_FOLDERS, open_vault_folders, open_vault_name, seal_vault_folders,
+    seal_vault_name,
+};
 use wirevault_core::item::{
     DataRecord, Field, Item, MatchMode, Section, Target, TemplateDef, change_type,
     data_record_to_json, missing_required, new_item, new_item_from_template, parse,
-    parse_data_record, reconcile, to_json, validate_template,
+    parse_data_record, parse_vault_folders, reconcile, to_json, validate_template,
+    vault_folders_to_json,
 };
 
 fn router() -> Value {
@@ -91,6 +96,137 @@ fn template_record_roundtrip() {
     assert!(matches!(&r, DataRecord::Collection(c) if c.name == "Kunde Müller"));
     let back: Value = serde_json::from_slice(&data_record_to_json(&r).unwrap()).unwrap();
     assert_eq!(back, c);
+}
+
+#[test]
+fn collection_parent() {
+    let stored = |json: &str| {
+        let r = parse_data_record(json.as_bytes())?;
+        data_record_to_json(&r).map(|b| String::from_utf8(b).unwrap())
+    };
+    // Without a parent the JSON stays what earlier clients wrote.
+    let plain = r#"{"kind":"collection","name":"Kunde"}"#;
+    assert_eq!(stored(plain).unwrap(), plain);
+    let nested = r#"{"kind":"collection","name":"Kunde","parentId":"c1"}"#;
+    assert_eq!(stored(nested).unwrap(), nested);
+    let r = parse_data_record(nested.as_bytes()).unwrap();
+    assert!(matches!(r, DataRecord::Collection(c) if c.parent_id.as_deref() == Some("c1")));
+
+    let with = |id: &str| json!({"kind": "collection", "name": "x", "parentId": id}).to_string();
+    assert!(stored(&with(&"ü".repeat(64))).is_ok());
+    for id in ["", &"x".repeat(65)] {
+        assert_eq!(stored(&with(id)).unwrap_err(), CoreError::ItemInvalid);
+    }
+}
+
+fn folder(id: &str, parent: Option<&str>, name: &str) -> Value {
+    json!({"id": id, "parentId": parent, "name": name})
+}
+
+/// The tree as it is written after reading `folders`.
+fn stored_tree(folders: Vec<Value>) -> Result<Value, CoreError> {
+    let tree = parse_vault_folders(json!({ "folders": folders }).to_string().as_bytes())?;
+    Ok(serde_json::from_slice(&vault_folders_to_json(&tree)?).unwrap())
+}
+
+#[test]
+fn vault_folders_roundtrip() {
+    let json = r#"{"folders":[{"id":"a","parentId":null,"name":"Netzwerk"},{"id":"b","parentId":"a","name":"Büro","color":"red"}],"later":{"x":1}}"#;
+    let tree = parse_vault_folders(json.as_bytes()).unwrap();
+    assert_eq!(tree.folders[1].parent_id.as_deref(), Some("a"));
+    // Byte for byte, unknown keys of the tree and of a folder included.
+    assert_eq!(
+        String::from_utf8(vault_folders_to_json(&tree).unwrap()).unwrap(),
+        json
+    );
+}
+
+#[test]
+fn vault_folders_limits() {
+    let many = |n: usize| {
+        (0..n)
+            .map(|i| folder(&format!("f{i}"), None, "x"))
+            .collect()
+    };
+    let ok = [
+        vec![],
+        many(1000),
+        vec![folder(&"i".repeat(64), None, &"ü".repeat(200))],
+        // A missing parent or a circle must not lock the tree.
+        vec![folder("a", Some("gone"), "x")],
+        vec![folder("a", Some("b"), "x"), folder("b", Some("a"), "y")],
+    ];
+    for folders in ok {
+        assert_eq!(
+            stored_tree(folders.clone()).unwrap(),
+            json!({ "folders": folders })
+        );
+    }
+    let bad = [
+        many(1001),
+        vec![folder("a", None, "")],
+        vec![folder("a", None, &"x".repeat(201))],
+        vec![folder("a", None, "x"), folder("a", None, "y")],
+        vec![folder("", None, "x")],
+        vec![folder(&"i".repeat(65), None, "x")],
+        vec![folder("a", Some(""), "x")],
+        vec![folder("a", Some(&"i".repeat(65)), "x")],
+        vec![json!({"id": "a", "parentId": null})],
+    ];
+    for folders in bad {
+        // Writing checks as reading does.
+        if let Ok(tree) = serde_json::from_value(json!({ "folders": folders })) {
+            assert_eq!(
+                vault_folders_to_json(&tree).unwrap_err(),
+                CoreError::ItemInvalid
+            );
+        }
+        assert_eq!(stored_tree(folders).unwrap_err(), CoreError::ItemInvalid);
+    }
+    for json in ["", "[]", "{}", r#"{"folders":null}"#] {
+        assert_eq!(
+            parse_vault_folders(json.as_bytes()).unwrap_err(),
+            CoreError::ItemInvalid
+        );
+    }
+}
+
+#[test]
+fn vault_folders_are_bound_to_vault_version_and_purpose() {
+    let k = [7; 32];
+    let tree = br#"{"folders":[]}"#;
+    let sealed = seal_vault_folders(&k, tree, "v1", 3).unwrap();
+    assert_eq!(
+        open_vault_folders(&k, &sealed, "v1", 3).unwrap().as_slice(),
+        tree
+    );
+    let name = seal_vault_name(&k, tree, "v1", 3).unwrap();
+    for r in [
+        open_vault_folders(&k, &sealed, "v2", 3),
+        open_vault_folders(&k, &sealed, "v1", 2),
+        open_vault_folders(&k, &name, "v1", 3),
+        open_vault_name(&k, &sealed, "v1", 3),
+    ] {
+        assert_eq!(r.unwrap_err(), CoreError::Decrypt);
+    }
+}
+
+#[test]
+fn sealed_vault_folders_fit_the_limit() {
+    let k = [7; 32];
+    // `wv1.xc20p.<32>.` and base64 of the text with a 16 byte tag.
+    let fits = (MAX_SEALED_VAULT_FOLDERS - 43) / 4 * 3 - 16;
+    let sealed = seal_vault_folders(&k, &vec![b'x'; fits], "v1", 1).unwrap();
+    assert!(sealed.len() <= 384 * 1024 && sealed.len() > 384 * 1024 - 4);
+    assert!(open_vault_folders(&k, &sealed, "v1", 1).is_ok());
+    assert_eq!(
+        seal_vault_folders(&k, &vec![b'x'; fits + 1], "v1", 1).unwrap_err(),
+        CoreError::ItemTooLarge
+    );
+    assert_eq!(
+        open_vault_folders(&k, &"x".repeat(MAX_SEALED_VAULT_FOLDERS + 1), "v1", 1).unwrap_err(),
+        CoreError::ItemTooLarge
+    );
 }
 
 #[test]

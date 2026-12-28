@@ -29,6 +29,7 @@ const TEMPLATE_FIELD_TYPES: [&str; 15] = [
 ];
 const MAX_TEMPLATE_SECTIONS: usize = 20;
 const MAX_TEMPLATE_FIELDS: usize = 100;
+const MAX_VAULT_FOLDERS: usize = 1000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -79,6 +80,30 @@ pub struct TemplateDefField {
 #[serde(rename_all = "camelCase")]
 pub struct CollectionDef {
     pub name: String,
+    /// The collection it lies in; absent at the top level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    /// Unknown keys of later clients, preserved verbatim.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// The folder tree of a vault, sealed with its vault key.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VaultFolders {
+    pub folders: Vec<VaultFolder>,
+    /// Unknown keys of later clients, preserved verbatim.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultFolder {
+    pub id: String,
+    /// `None` at the top level.
+    pub parent_id: Option<String>,
+    pub name: String,
     /// Unknown keys of later clients, preserved verbatim.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -111,13 +136,44 @@ pub fn data_record_to_json(r: &DataRecord) -> Result<Vec<u8>, CoreError> {
     Ok(bytes)
 }
 
+/// Parses and validates a folder tree; anything outside the format is
+/// `ItemInvalid`.
+pub fn parse_vault_folders(json: &[u8]) -> Result<VaultFolders, CoreError> {
+    let t: VaultFolders = serde_json::from_slice(json).map_err(|_| CoreError::ItemInvalid)?;
+    validate_vault_folders(&t)?;
+    Ok(t)
+}
+
+pub fn vault_folders_to_json(t: &VaultFolders) -> Result<Vec<u8>, CoreError> {
+    validate_vault_folders(t)?;
+    serde_json::to_vec(t).map_err(|_| CoreError::ItemInvalid)
+}
+
+/// Depth, missing parents and circles are left to the clients: a circle that
+/// someone else wrote must not make the tree unreadable.
+fn validate_vault_folders(t: &VaultFolders) -> Result<(), CoreError> {
+    let mut ids = HashSet::new();
+    let valid = t.folders.len() <= MAX_VAULT_FOLDERS
+        && t.folders.iter().all(|f| {
+            chars(&f.id, 64)
+                && ids.insert(f.id.as_str())
+                && valid_parent(&f.parent_id)
+                && chars(&f.name, 200)
+        });
+    valid.then_some(()).ok_or(CoreError::ItemInvalid)
+}
+
+fn valid_parent(id: &Option<String>) -> bool {
+    id.as_deref().is_none_or(|id| chars(id, 64))
+}
+
 fn chars(s: &str, max: usize) -> bool {
     (1..=max).contains(&s.chars().count())
 }
 
 fn validate(r: &DataRecord) -> Result<(), CoreError> {
     match r {
-        DataRecord::Collection(c) => chars(&c.name, 100)
+        DataRecord::Collection(c) => (chars(&c.name, 100) && valid_parent(&c.parent_id))
             .then_some(())
             .ok_or(CoreError::ItemInvalid),
         DataRecord::Template(t) => validate_template(t),

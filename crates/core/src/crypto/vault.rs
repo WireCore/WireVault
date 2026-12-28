@@ -10,6 +10,9 @@ use crate::CoreError;
 /// Schema version written into every new item blob.
 pub const ITEM_SCHEMA_VERSION: u32 = 1;
 
+/// Most characters of a sealed folder tree (384 KiB).
+pub const MAX_SEALED_VAULT_FOLDERS: usize = 393_216;
+
 const USER_DATA_INFO: &[u8] = b"wirevault/user-data/v1";
 
 /// Kind of personal data sealed with the user data key.
@@ -249,6 +252,33 @@ pub fn open_vault_icon(
     version: u32,
 ) -> Result<Zeroizing<Vec<u8>>, CoreError> {
     open(vault_key, envelope, &aad::vault_icon(vault_id, version))
+}
+
+/// The vault's folder tree (`item::vault_folders_to_json`); more than
+/// `MAX_SEALED_VAULT_FOLDERS` is `ItemTooLarge`.
+pub fn seal_vault_folders(
+    vault_key: &[u8; KEY_LEN],
+    folders: &[u8],
+    vault_id: &str,
+    version: u32,
+) -> Result<String, CoreError> {
+    let envelope = seal(vault_key, folders, &aad::vault_folders(vault_id, version))?;
+    if envelope.len() > MAX_SEALED_VAULT_FOLDERS {
+        return Err(CoreError::ItemTooLarge);
+    }
+    Ok(envelope)
+}
+
+pub fn open_vault_folders(
+    vault_key: &[u8; KEY_LEN],
+    envelope: &str,
+    vault_id: &str,
+    version: u32,
+) -> Result<Zeroizing<Vec<u8>>, CoreError> {
+    if envelope.len() > MAX_SEALED_VAULT_FOLDERS {
+        return Err(CoreError::ItemTooLarge);
+    }
+    open(vault_key, envelope, &aad::vault_folders(vault_id, version))
 }
 
 pub fn seal_user_data(

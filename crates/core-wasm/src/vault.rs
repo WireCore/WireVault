@@ -121,6 +121,16 @@ export interface TemplateDefJs {
 export interface CollectionDefJs {
     kind: 'collection';
     name: string;
+    parentId?: string;
+    [unknown: string]: unknown;
+}
+export interface VaultFoldersJs {
+    folders: {
+        id: string;
+        parentId: string | null;
+        name: string;
+        [unknown: string]: unknown;
+    }[];
     [unknown: string]: unknown;
 }
 export type DataRecordJs = TemplateDefJs | CollectionDefJs;
@@ -462,6 +472,33 @@ pub fn open_vault_icon(
         cv::open_vault_icon(k, envelope, vault_id, version)
     })?;
     utf8(&plain)
+}
+
+#[wasm_bindgen(js_name = sealVaultFolders)]
+pub fn seal_vault_folders(
+    vault_key_handle: u32,
+    vault_id: &str,
+    version: u32,
+    #[wasm_bindgen(unchecked_param_type = "VaultFoldersJs")] tree: JsValue,
+) -> Result<String, JsError> {
+    let tree: item::VaultFolders = from_js(tree, CoreError::ItemInvalid)?;
+    let json = zeroize::Zeroizing::new(item::vault_folders_to_json(&tree).map_err(core_err)?);
+    with_key(vault_key_handle, |k| {
+        cv::seal_vault_folders(k, &json, vault_id, version)
+    })
+}
+
+#[wasm_bindgen(js_name = openVaultFolders, unchecked_return_type = "VaultFoldersJs")]
+pub fn open_vault_folders(
+    vault_key_handle: u32,
+    vault_id: &str,
+    version: u32,
+    envelope: &str,
+) -> Result<JsValue, JsError> {
+    let plain = with_key(vault_key_handle, |k| {
+        cv::open_vault_folders(k, envelope, vault_id, version)
+    })?;
+    to_js_json(&item::parse_vault_folders(&plain).map_err(core_err)?)
 }
 
 #[wasm_bindgen(js_name = deriveUserDataKey)]

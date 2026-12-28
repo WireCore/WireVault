@@ -90,6 +90,10 @@ fn main() {
             "vault_id": "v1", "version": 3,
             "hex": hex::encode(aad::vault_icon("v1", 3)),
         }],
+        "vault_folders": [{
+            "vault_id": "v1", "version": 3,
+            "hex": hex::encode(aad::vault_folders("v1", 3)),
+        }],
         "folder": [{
             "user_id": "u1", "id": "f1",
             "hex": hex::encode(aad::folder("u1", "f1")),
