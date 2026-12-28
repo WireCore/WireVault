@@ -37,8 +37,8 @@
 	import WvLogo from '@wirevault/ui/Logo.vue';
 	import type { VaultInfo } from '@wirevault/client/stores/items';
 	import type { OrgInfo } from '@wirevault/client/stores/orgs';
-	import { pathOf } from '@wirevault/client/lib/tree';
-	import { canWrite, countIn, type Filter } from '../vault/model';
+	import { countIn, pathOf } from '@wirevault/client/lib/tree';
+	import { canWrite, type Filter } from '../vault/model';
 	import RotationStatus from '../vault/RotationStatus.vue';
 	import { DRAG_TYPE, droppedIds } from '../vault/selection';
 	import {

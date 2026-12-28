@@ -123,17 +123,29 @@ async function vaultNamed(name) {
 	return items.vaults.find((v) => v.name === name).id;
 }
 
-/// A folder of the private vault.
-async function folderNamed(name) {
+/// A folder of the private vault, in folder `parentId`.
+async function folderNamed(name, parentId = null) {
 	const vault = items.vaults.find((v) => !v.orgId);
-	const found = vault.folders.find((f) => f.name === name);
+	const found = vault.folders.find(
+		(f) => f.name === name && f.parentId === parentId
+	);
 	if (found) return found.id;
 	const id = uuidv7();
 	await items.changeFolders(vault.id, (list) => [
 		...list,
-		{ id, parentId: null, name },
+		{ id, parentId, name },
 	]);
 	return id;
+}
+
+/// An own collection, in collection `parentId`.
+async function collectionNamed(name, parentId = null) {
+	const data = useDataStore();
+	const scope = { kind: 'user' };
+	const found = data
+		.collectionNodes(scope)
+		.find((c) => c.name === name && c.parentId === parentId);
+	return found?.id ?? data.saveCollection(scope, null, name, parentId);
 }
 
 if (mode === 'bulk') {
@@ -417,7 +429,11 @@ if (mode === 'autofill') {
 const privat = items.vaults.find((v) => !v.orgId).id;
 const infra = await vaultNamed('Infrastruktur');
 const buchhaltung = await vaultNamed('Buchhaltung');
-const arbeit = await folderNamed('Arbeit');
+const verteiler = await folderNamed('Verteiler', await folderNamed('Arbeit'));
+const mandanten = await collectionNamed(
+	'Mandanten',
+	await collectionNamed('Kunden')
+);
 
 const ssh = await cryptoApi.importSshKey(
 	new TextEncoder().encode(fixture('ssh/openssh_ed25519')),
@@ -455,7 +471,7 @@ const seeds = [
 		'Newsletter',
 		privat,
 		{ username: 'team@nordlicht.example', password: REUSED },
-		{ folder: arbeit },
+		{ folder: verteiler },
 	],
 	[
 		'login',
@@ -466,7 +482,7 @@ const seeds = [
 			password: REUSED,
 			url: 'https://steuerportal.example',
 		},
-		{ favorite: true },
+		{ favorite: true, collections: [mandanten] },
 	],
 	[
 		'sshKey',
@@ -604,6 +620,10 @@ for (const [type, title, vaultId, values, meta] of seeds) {
 		if (!field) throw new Error(`${type}: no field ${id}`);
 		field.value = value;
 	}
+	// An account of an earlier version of this file gets the places too.
+	if (found && meta?.folder) await items.placeItem(found.id, meta.folder);
+	if (found && meta?.collections)
+		await items.setMeta(found.id, { collections: meta.collections });
 	if (found && JSON.stringify(found.item) === JSON.stringify(draft.item))
 		continue;
 	console.log(`${type}: ${title}`);

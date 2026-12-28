@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { pathOf, pathOptions, subtree, toTree } from './tree';
+import { countIn, pathOf, pathOptions, subtree, toTree } from './tree';
 
 const node = (id: string, parentId: string | null, name = id) => ({
 	id,
@@ -73,4 +73,31 @@ test('toTree shows every node exactly once, those of a circle too', () => {
 		'self',
 	]);
 	expect(toTree([])).toEqual([]);
+});
+
+test('entries are counted per node with its sublevels, each once, unknown and circular ones without harm', () => {
+	const tree = [
+		node('a', null),
+		node('b', 'a'),
+		node('c', 'b'),
+		node('lost', 'gone'),
+		node('x', 'y'),
+		node('y', 'x'),
+	];
+	const counts = countIn(tree, [
+		['c'],
+		['a', 'c'],
+		['b'],
+		['lost'],
+		['deleted'],
+		[],
+		['x'],
+	]);
+	expect(Object.fromEntries(counts)).toEqual({
+		a: 3,
+		b: 3,
+		c: 2,
+		lost: 1,
+		x: 1,
+	});
 });

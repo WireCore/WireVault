@@ -78,3 +78,22 @@ export function toTree<T extends Node>(nodes: readonly T[]): Branch<T>[] {
 		...sorted.flatMap((n) => grow([n])),
 	];
 }
+
+/// How many of the entries each node shows, sublevels included. `placed`:
+/// the nodes each entry lies in; one in several of a branch counts once.
+export function countIn(nodes: Node[], placed: Iterable<string[]>) {
+	const lines = new Map<string, string[]>();
+	const walk = (level: Branch[], above: string[]) => {
+		for (const { id, children } of level) {
+			const line = [...above, id];
+			lines.set(id, line);
+			walk(children, line);
+		}
+	};
+	walk(toTree(nodes), []);
+	const counts = new Map<string, number>();
+	for (const ids of placed)
+		for (const id of new Set(ids.flatMap((i) => lines.get(i) ?? [])))
+			counts.set(id, (counts.get(id) ?? 0) + 1);
+	return counts;
+}

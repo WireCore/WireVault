@@ -1,7 +1,10 @@
+import { useDataStore } from '@wirevault/client/stores/data';
 import { useHealthStore } from '@wirevault/client/stores/health';
 import { useItemsStore } from '@wirevault/client/stores/items';
+import { useOrgsStore } from '@wirevault/client/stores/orgs';
 import { reactive } from 'vue';
 import { perf } from './perf';
+import type { CollectionGroup, Lists } from './vaultList';
 
 /// The vault's first load after unlocking, and when the security report
 /// last ran (M-Sicherheit "geprüft, vor … Minuten"); both forgotten on lock.
@@ -40,11 +43,38 @@ export function forgetVaultData() {
 }
 
 type Items = ReturnType<typeof useItemsStore>;
-/// What the vault screens list (for `useStoreVersion`).
-export const selectLists = (s: Items) => [
-	s.items,
-	s.metas,
-	s.folders,
-	s.vaults,
-	s.shared,
+/// What the vault screens list (for `useStoreVersion`): what `vaultLists`
+/// reads.
+export const selectLists = [
+	(s: Items) => s.items,
+	(s: Items) => s.metas,
+	(s: Items) => s.orgMetas,
+	(s: Items) => s.vaults,
+	(s: Items) => s.shared,
+	// The collections, and whose they are.
+	(s: Items) => s.records,
+	(s: Items) => s.dataVaults,
+	() => useOrgsStore().orgs,
 ];
+
+/// The stores' state as the vault list's functions take it.
+export function vaultLists(): Lists {
+	const { vaults, items, metas, orgMetas, shared } = useItemsStore();
+	const { collectionNodes } = useDataStore();
+	const groups: CollectionGroup[] = [
+		{ orgId: null, name: null, nodes: collectionNodes({ kind: 'user' }) },
+		...useOrgsStore().orgs.map(({ id, name }) => ({
+			orgId: id,
+			name,
+			nodes: collectionNodes({ kind: 'org', orgId: id }),
+		})),
+	];
+	return {
+		vaults,
+		items,
+		metas,
+		orgMetas,
+		shared,
+		collections: groups.filter((g) => g.nodes.length),
+	};
+}

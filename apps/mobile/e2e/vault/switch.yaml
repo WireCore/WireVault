@@ -1,4 +1,6 @@
-# M-Tresor-wechseln: favorites, a vault and a folder with their counts.
+# M-Tresor-wechseln: favorites, a vault, a folder and a collection with their
+# sublevels. The rows are named by their path and count; only those in view
+# exist, so the lower ones are scrolled to.
 appId: net.wirecore.wirevault
 ---
 - tapOn:
@@ -9,9 +11,8 @@ appId: net.wirecore.wirevault
       timeout: 10000
 - assertVisible: 'Favorites'
 - assertVisible: 'Vaults'
-- assertVisible: 'Infrastruktur'
-- assertVisible: 'Folders'
-- assertVisible: 'Arbeit'
+- assertVisible:
+      id: scope-Infrastruktur
 - tapOn:
       id: scope-Buchhaltung
 - extendedWaitUntil:
@@ -34,14 +35,37 @@ appId: net.wirecore.wirevault
       id: item-Firmenkarte
 - tapOn:
       id: vault-switch
+# The folder shows what lies in the folder below it.
+- scrollUntilVisible:
+      element:
+          id: scope-folder-Privat / Arbeit / Verteiler
+      direction: DOWN
+- assertVisible: 'Privat / Arbeit / Verteiler, 1'
 - tapOn:
-      id: scope-Arbeit
+      id: scope-folder-Privat / Arbeit
 - extendedWaitUntil:
       visible:
           id: item-Newsletter
       timeout: 10000
+- assertVisible: 'Arbeit'
 - assertNotVisible:
       id: item-Steuerportal
+- tapOn:
+      id: vault-switch
+- scrollUntilVisible:
+      element:
+          id: scope-collection-Kunden / Mandanten
+      direction: DOWN
+- assertVisible: 'Collections'
+- assertVisible: 'Personal'
+- tapOn:
+      id: scope-collection-Kunden
+- extendedWaitUntil:
+      visible:
+          id: item-Steuerportal
+      timeout: 10000
+- assertNotVisible:
+      id: item-Newsletter
 - tapOn:
       id: vault-switch
 - tapOn:

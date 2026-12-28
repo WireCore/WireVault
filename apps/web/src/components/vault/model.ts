@@ -1,12 +1,7 @@
 import type { FieldJs, ItemJs } from '@wirevault/core-wasm';
 import type { DataScope } from '@wirevault/client/stores/data';
 import { fieldsOf, fold, str, subtitle } from '@wirevault/ui/itemText';
-import {
-	subtree,
-	toTree,
-	type Branch,
-	type Node,
-} from '@wirevault/client/lib/tree';
+import { subtree, type Node } from '@wirevault/client/lib/tree';
 import { canWrite } from '@wirevault/client/model';
 import type {
 	DecryptedItem,
@@ -58,25 +53,6 @@ function haystack(entry: DecryptedItem, meta: Meta, folder = '') {
 			folder,
 		].join('\n')
 	);
-}
-
-/// How many of the entries each node shows, sublevels included. `placed`:
-/// the nodes each entry lies in; one in several of a branch counts once.
-export function countIn(nodes: Node[], placed: Iterable<string[]>) {
-	const lines = new Map<string, string[]>();
-	const walk = (level: Branch[], above: string[]) => {
-		for (const { id, children } of level) {
-			const line = [...above, id];
-			lines.set(id, line);
-			walk(children, line);
-		}
-	};
-	walk(toTree(nodes), []);
-	const counts = new Map<string, number>();
-	for (const ids of placed)
-		for (const id of new Set(ids.flatMap((i) => lines.get(i) ?? [])))
-			counts.set(id, (counts.get(id) ?? 0) + 1);
-	return counts;
 }
 
 export function visible(

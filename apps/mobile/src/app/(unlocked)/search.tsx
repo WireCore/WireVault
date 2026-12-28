@@ -21,7 +21,7 @@ import { compat } from '../../lib/compat';
 import { writableVaults } from '../../lib/editing';
 import { useStore, useStoreVersion } from '../../lib/storeBridge';
 import { builtinTypeName } from '../../lib/typeText';
-import { selectLists } from '../../lib/vaultData';
+import { selectLists, vaultLists } from '../../lib/vaultData';
 import {
 	itemSubtitle,
 	passwordOf,
@@ -59,7 +59,7 @@ export default function SearchScreen() {
 		) : null;
 
 	// `version` tracks the store.
-	const index = useMemo(() => searchIndex(items), [version]);
+	const index = useMemo(() => searchIndex(vaultLists()), [version]);
 	const types = useMemo(() => searchTypes(index), [index]);
 	const hits = useMemo(
 		() => search(index, query, type),

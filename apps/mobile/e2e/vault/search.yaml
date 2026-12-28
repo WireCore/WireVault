@@ -39,6 +39,25 @@ appId: net.wirecore.wirevault
       id: search-clear
 - tapOn:
       id: search-input
+# The name of its folder and of its collection.
+- inputText: verteiler
+- extendedWaitUntil:
+      visible:
+          id: item-Newsletter
+      timeout: 10000
+- tapOn:
+      id: search-clear
+- tapOn:
+      id: search-input
+- inputText: mandanten
+- extendedWaitUntil:
+      visible:
+          id: item-Steuerportal
+      timeout: 10000
+- tapOn:
+      id: search-clear
+- tapOn:
+      id: search-input
 - inputText: Xk9
 - extendedWaitUntil:
       visible: 'Nothing found'
@@ -51,7 +70,7 @@ appId: net.wirecore.wirevault
 - extendedWaitUntil:
       visible: 'Nothing found'
       timeout: 10000
-- assertVisible: 'The search looks at title, username, website and tags.'
+- assertVisible: 'The search looks at title, username, website, tags, folder and collections.'
 - tapOn:
       id: search-cancel
 - extendedWaitUntil:

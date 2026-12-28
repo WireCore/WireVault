@@ -104,7 +104,8 @@ export const de = {
 	'vault.favorites': 'Favoriten',
 	'vault.shared': 'Mit mir geteilt',
 	'vault.vaults': 'Tresore',
-	'vault.folders': 'Ordner',
+	'vault.collections': 'Collections',
+	'vault.ownCollections': 'Persönlich',
 	'vault.search': 'Tresor durchsuchen',
 	'vault.recent': 'Zuletzt genutzt',
 	'vault.rest': 'Alle',
@@ -128,7 +129,7 @@ export const de = {
 	'search.copyPassword': 'Passwort von {title} kopieren',
 	'search.emptyTitle': 'Nichts gefunden',
 	'search.emptyText':
-		'Gesucht wird in Titel, Benutzername, Webseite und Tags.',
+		'Gesucht wird in Titel, Benutzername, Webseite, Tags, Ordner und Collections.',
 	'item.back': 'Zurück',
 	'item.favorite': 'Favorit',
 	'item.show': '{label} anzeigen',

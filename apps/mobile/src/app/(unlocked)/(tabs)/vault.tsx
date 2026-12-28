@@ -26,10 +26,17 @@ import { writableVaults } from '../../../lib/editing';
 import { perf } from '../../../lib/perf';
 import { leakedItems } from '../../../lib/security';
 import { useStore, useStoreVersion } from '../../../lib/storeBridge';
-import { loadVault, selectLists, vaultData } from '../../../lib/vaultData';
 import {
+	loadVault,
+	selectLists,
+	vaultData,
+	vaultLists,
+} from '../../../lib/vaultData';
+import {
+	currentScope,
 	inScope,
 	itemSubtitle,
+	scopeKey,
 	scopeName,
 	sections,
 	type Scope,
@@ -56,12 +63,9 @@ export default function VaultTab() {
 	const [refreshing, setRefreshing] = useState(false);
 	const muted = useColor('text-muted');
 
-	// A vault or folder that is gone falls back to all items.
-	const named = scopeName(items, scope);
-	const current: Scope =
-		(scope.kind === 'vault' || scope.kind === 'folder') && named === null
-			? { kind: 'all' }
-			: scope;
+	// `version` tracks the stores.
+	const lists = useMemo(() => vaultLists(), [version]);
+	const current = currentScope(lists, scope);
 	const title =
 		current.kind === 'all'
 			? t('vault.all')
@@ -69,19 +73,14 @@ export default function VaultTab() {
 				? t('vault.favorites')
 				: current.kind === 'shared'
 					? t('vault.shared')
-					: named!;
-	const scopeKey =
-		current.kind === 'vault' || current.kind === 'folder'
-			? `${current.kind}:${current.id}`
-			: current.kind;
+					: scopeName(lists, current)!;
 
 	const total = useMemo(
-		() => [...items.items.values()].filter((e) => !e.deletedAt).length,
-		// `version` tracks the store.
-		[version]
+		() => [...lists.items.values()].filter((e) => !e.deletedAt).length,
+		[lists]
 	);
 	const data = useMemo(() => {
-		const { recent, rest } = sections(inScope(items, current), items.metas);
+		const { recent, rest } = sections(inScope(lists, current), lists.metas);
 		const rows = (list: DecryptedItem[]): Row[] =>
 			list.map((entry, i) => ({
 				entry,
@@ -92,8 +91,7 @@ export default function VaultTab() {
 			{ key: 'recent', title: t('vault.recent'), data: rows(recent) },
 			{ key: 'rest', title: t('vault.rest'), data: rows(rest) },
 		].filter((s) => s.data.length);
-		// `version` tracks the store.
-	}, [version, scopeKey, locale]);
+	}, [lists, scopeKey(current), locale]);
 	const leaked = useMemo(() => leakedItems(results), [results]);
 	// The large-vault measurement ends at the first list with items.
 	const reported = useRef(false);
@@ -111,12 +109,17 @@ export default function VaultTab() {
 	}
 
 	const empty = state === 'done' && total === 0;
-	// M-Typauswahl, into the vault the list shows if it is one.
+	// M-Typauswahl, into the vault the list shows (or whose folder) if any.
 	const canCreate = !readOnly && writableVaults(items.vaults).length > 0;
 	const create = () =>
 		router.push({
 			pathname: '/new',
-			params: current.kind === 'vault' ? { vault: current.id } : {},
+			params:
+				current.kind === 'vault'
+					? { vault: current.id }
+					: current.kind === 'folder'
+						? { vault: current.vaultId }
+						: {},
 		});
 	const header = (
 		<View

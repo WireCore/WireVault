@@ -3,7 +3,7 @@ import { createPinia, defineStore, setActivePinia } from 'pinia';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { ref } from 'vue';
+import { reactive, ref } from 'vue';
 import { useStore, useStoreVersion } from './storeBridge';
 
 (
@@ -133,4 +133,35 @@ it('counts changes of entries and their fields, not deeper', () => {
 	act(() => void (maps.items.get('a')!.item.sections[0].v = 'z'));
 	expect(last()).toBe(start + 2);
 	act(() => root.unmount());
+});
+
+it('walks only the list that changed, of a list of selectors', () => {
+	const pair = reactive({
+		a: new Map([['x', { n: 1 }]]),
+		b: new Map([['y', { n: 1 }]]),
+	});
+	const a = vi.fn((s: typeof pair) => s.a);
+	const b = vi.fn((s: typeof pair) => s.b);
+	const selectors = [a, b];
+	const seen: number[] = [];
+	function Probe() {
+		seen.push(useStoreVersion(pair, selectors));
+		return null;
+	}
+	const root = createRoot(document.createElement('div'));
+	act(() => root.render(createElement(Probe)));
+	const start = seen.at(-1)!;
+	a.mockClear();
+	b.mockClear();
+	act(() => void (pair.b = new Map([['z', { n: 1 }]])));
+	expect(seen.at(-1)).toBe(start + 1);
+	expect(a).not.toHaveBeenCalled();
+	expect(b).toHaveBeenCalledTimes(1);
+	// An entry's own field still counts.
+	act(() => void (pair.a.get('x')!.n = 2));
+	expect(seen.at(-1)).toBe(start + 2);
+	act(() => root.unmount());
+	a.mockClear();
+	act(() => void (pair.a = new Map()));
+	expect(a).not.toHaveBeenCalled();
 });

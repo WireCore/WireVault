@@ -95,7 +95,8 @@ export const en: Record<keyof typeof de, string> = {
 	'vault.favorites': 'Favorites',
 	'vault.shared': 'Shared with me',
 	'vault.vaults': 'Vaults',
-	'vault.folders': 'Folders',
+	'vault.collections': 'Collections',
+	'vault.ownCollections': 'Personal',
 	'vault.search': 'Search the vault',
 	'vault.recent': 'Recently used',
 	'vault.rest': 'All',
@@ -117,7 +118,7 @@ export const en: Record<keyof typeof de, string> = {
 	'search.copyPassword': 'Copy password of {title}',
 	'search.emptyTitle': 'Nothing found',
 	'search.emptyText':
-		'The search looks at title, username, website and tags.',
+		'The search looks at title, username, website, tags, folder and collections.',
 	'item.back': 'Back',
 	'item.favorite': 'Favorite',
 	'item.show': 'Show {label}',

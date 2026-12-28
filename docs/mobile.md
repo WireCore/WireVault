@@ -97,6 +97,14 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
 
 ## Offline and editing
 
+- **Folders and collections** (M-Tresor-wechseln): each vault is followed by
+  its folders, then the collections, the own ones and those of each
+  organisation. A row is indented by its level, counts the entries of its
+  sublevels too, and its accessible name is the whole path; choosing it shows
+  those entries. A folder that is gone falls back to its vault, a collection
+  to all items. The search finds an entry by the name of its folder and of
+  its collections. The former personal folders are converted by the web and
+  desktop app only; until then the app shows their entries just in the vault.
 - **Offline copy:** as in the desktop app, the server's sync answer and the
   own keys (`/api/v1/sync`, `/api/v1/keys/me`, exactly as sent, so sealed)
   are kept per account in the app's SQLite database. Without the server the
@@ -176,7 +184,10 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   the load; and a PSS that spreads by up to about 90 MB between runs of the
   same build. Writing the copy after the answer (T3) and keeping opened
   items raw in the store (T4) were tried and taken back: neither saved
-  measurable time or memory. See the Merkliste.
+  measurable time or memory. See the Merkliste. The screens watch each list
+  of the store for itself (`useStoreVersion` with a list of selectors): a load
+  replaces them one by one, and one watcher over all walked every entry again
+  each time.
 
     **Messung** (`apps/mobile/e2e/perf/large-vault.sh`, see the E2E README):
     release build with `EXPO_PUBLIC_WV_PERF=1` (Hermes bytecode,

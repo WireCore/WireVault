@@ -48,19 +48,31 @@ export function useStore<S, T>(store: S, selector: (s: S) => T): T {
 /// and a render with it: the dependency of a `useMemo` over lists and maps
 /// that change in place. Not deeper: the items store replaces an entry when
 /// it changes, and walking every field of 10 000 items on each change costs
-/// memory and time. `selector` stable, as for `useStore`.
-export function useStoreVersion<S>(store: S, selector: (s: S) => unknown) {
+/// memory and time. For the same reason a list of selectors, one per map, is
+/// better than one selector for all: a load replaces the maps one by one,
+/// and only the replaced one is walked again. `selector` stable, as for
+/// `useStore`.
+export function useStoreVersion<S>(
+	store: S,
+	selector: ((s: S) => unknown) | ((s: S) => unknown)[]
+) {
 	const version = useRef(0);
 	const subscribe = useCallback(
-		(onChange: () => void) =>
-			watch(
-				() => selector(store),
-				() => {
-					version.current++;
-					onChange();
-				},
-				{ flush: 'sync', deep: 3 }
-			),
+		(onChange: () => void) => {
+			const list = Array.isArray(selector);
+			const stops = (list ? selector : [selector]).map((select) =>
+				watch(
+					() => select(store),
+					() => {
+						version.current++;
+						onChange();
+					},
+					// The list of selectors is the first level.
+					{ flush: 'sync', deep: list ? 2 : 3 }
+				)
+			);
+			return () => stops.forEach((stop) => stop());
+		},
 		[store, selector]
 	);
 	return useSyncExternalStore(subscribe, () => version.current);
