@@ -17,11 +17,12 @@
 	} from 'vue-router';
 	import {
 		ArrowDownUp,
-		Plus,
+		ListFilter,
 		Search,
 		Trash2,
 		Users,
 		Vault,
+		X,
 	} from '@lucide/vue';
 	import {
 		Alert,
@@ -58,7 +59,7 @@
 		type Sort,
 	} from '../components/vault/model';
 	import { useErrorText } from '@wirevault/ui/errorText';
-	import { useTypeChoices } from '@wirevault/ui/itemTypes';
+	import { BUILTIN_TYPES } from '@wirevault/ui/itemTypes';
 	import {
 		useDataStore,
 		type DataScope,
@@ -85,6 +86,8 @@
 	onUnmounted(() => (filter.value = { kind: 'all' }));
 	const query = ref('');
 	const sort = ref<Sort>('name');
+	// Only items of this type, within the filter; empty: every type.
+	const type = ref('');
 	const errorText = useErrorText();
 	const error = ref(false);
 	// A failed folder or trash action.
@@ -117,8 +120,6 @@
 	const editing = ref<DecryptedItem | null>(null);
 	const editor = ref<InstanceType<typeof ItemEditor>>();
 	const chooserOpen = ref(false);
-	const choices = useTypeChoices();
-	const typeItems = computed(() => choices(target.value));
 	const data = useDataStore();
 
 	// The first load is done (`data-loaded`): the sidebar's vault list, above
@@ -152,8 +153,20 @@
 				)
 			: undefined
 	);
-	// New items go to the chosen vault if it allows writing.
-	const target = computed(() => targetVault(items.vaults, chosen.value?.id));
+	// New items go to the chosen vault (or one of the chosen org) if it allows
+	// writing.
+	const target = computed(() => {
+		const f = filter.value;
+		return targetVault(
+			items.vaults,
+			f.kind === 'org'
+				? items.vaults.find(
+						(v) =>
+							v.orgId === f.value && canWrite(items.vaults, v.id)
+					)?.id
+				: chosen.value?.id
+		);
+	});
 	// Only org vaults are managed here; the private vault stays as it is.
 	// A suspended one only reads (409 WC-SUS).
 	const managed = computed(() =>
@@ -182,7 +195,9 @@
 			query.value,
 			sort.value,
 			items.orgMetas,
-			items.shared
+			items.shared,
+			items.vaults,
+			type.value
 		)
 	);
 	// Only what the list shows counts as picked.
@@ -206,7 +221,11 @@
 	// the trash, if it is there) only.
 	const unreadable = computed(() => {
 		const kind = filter.value.kind;
-		if ((kind !== 'all' && kind !== 'trash') || query.value.trim())
+		if (
+			(kind !== 'all' && kind !== 'trash') ||
+			query.value.trim() ||
+			type.value
+		)
 			return [];
 		return [...items.unreadable]
 			.filter(([, u]) => (u.deletedAt !== null) === (kind === 'trash'))
@@ -239,6 +258,35 @@
 				label: t(`vault.${key}`),
 				closeOnSelect: true,
 			})),
+		},
+	]);
+	// The types to filter by: the built-in ones, then the custom types of the
+	// items, by template name.
+	const typeNames = computed(() => {
+		const custom = new Map<string, string>();
+		for (const e of items.items.values()) {
+			const id = e.item.type;
+			if (!id.startsWith('t:') || e.deletedAt) continue;
+			const name = data.templateFor(id, e.vaultId)?.name;
+			if (name || !custom.has(id))
+				custom.set(id, name ?? t('types.unknown'));
+		}
+		return new Map([
+			...BUILTIN_TYPES.map(
+				(id) => [id, t(`templates.${id}.name`)] as const
+			),
+			...[...custom].sort((a, b) => a[1].localeCompare(b[1])),
+		]);
+	});
+	const typeMenu = computed<MenuEntry[]>(() => [
+		{
+			type: 'radio',
+			name: 'type',
+			label: t('vault.filterType'),
+			value: type.value,
+			items: [['', t('vault.allTypes')], ...typeNames.value].map(
+				([value, label]) => ({ value, label, closeOnSelect: true })
+			),
 		},
 	]);
 	// The list's search field: open on demand, closing it ends the search.
@@ -320,6 +368,14 @@
 			? data.collections(f.scope).find((c) => c.id === f.id)
 			: undefined;
 	});
+	watch(
+		() => orgs.orgs,
+		(now) => {
+			const f = filter.value;
+			if (f.kind === 'org' && !now.some((o) => o.id === f.value))
+				filter.value = { kind: 'all' };
+		}
+	);
 	watch(collection, (now) => {
 		if (!now && filter.value.kind === 'collection')
 			filter.value = { kind: 'all' };
@@ -350,11 +406,8 @@
 				return folder.value?.name ?? '';
 			case 'collection':
 				return collection.value?.def.name ?? '';
-			case 'type':
-				return (
-					typeItems.value.find((i) => i.value === f.value)?.label ??
-					f.value
-				);
+			case 'org':
+				return orgs.orgs.find((o) => o.id === f.value)?.name ?? '';
 			default:
 				return f.value;
 		}
@@ -366,6 +419,7 @@
 			!error.value &&
 			filter.value.kind === 'all' &&
 			!query.value.trim() &&
+			!type.value &&
 			!entries.value.length &&
 			!unreadable.value.length &&
 			!editing.value
@@ -440,14 +494,15 @@
 		}
 	}
 
-	// The sidebar's actions, also those chosen on another page before the
+	// The frame's actions, also those chosen on another page before the
 	// vault opened.
 	watch(
 		() => nav.action,
 		() => {
 			const next = nav.take();
 			if (!next) return;
-			if (next.kind === 'folder') void folderAction(next.action);
+			if (next.kind === 'newItem') chooserOpen.value = true;
+			else if (next.kind === 'folder') void folderAction(next.action);
 			else if (next.kind === 'createVault')
 				vaultDialog.value = {
 					mode: 'new',
@@ -570,16 +625,22 @@
 									data-testid="sort"
 								/>
 							</Menu>
-							<Tooltip :content="t('editor.newItem')">
+							<Menu
+								:items="typeMenu"
+								placement="bottom-end"
+								@value-change="
+									(_, value) => (type = value as string)
+								"
+							>
 								<IconButton
-									:icon="Plus"
-									:label="t('editor.newItem')"
+									:icon="ListFilter"
+									:label="t('vault.filterType')"
+									:title="t('vault.filterType')"
+									:variant="type ? 'secondary' : 'text'"
 									size="sm"
-									data-testid="new-item"
-									:disabled="!target"
-									@click="chooserOpen = true"
+									data-testid="filter-type"
 								/>
-							</Tooltip>
+							</Menu>
 						</div>
 					</div>
 					<div
@@ -652,6 +713,19 @@
 								t('vault.rotationRecommended')
 							}}</strong>
 							{{ t('vault.rotationBody') }}</Alert
+						>
+					</div>
+					<div v-if="type" class="px-4">
+						<Button
+							variant="secondary"
+							size="sm"
+							:trailing-icon="X"
+							data-testid="filter-type-clear"
+							:title="t('vault.allTypes')"
+							@click="type = ''"
+							>{{
+								typeNames.get(type) ?? t('types.unknown')
+							}}</Button
 						>
 					</div>
 					<div v-if="searching" ref="searchRow" class="px-4">

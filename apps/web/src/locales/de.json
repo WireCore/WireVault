@@ -89,8 +89,10 @@
 		"filterFavorites": "Favoriten",
 		"filterShared": "Mit mir geteilt",
 		"filterTrash": "Papierkorb",
-		"sectionTypes": "Typen",
+		"allTypes": "Alle Typen",
+		"filterType": "Nach Typ filtern",
 		"sectionFolders": "Ordner",
+		"foldersInfo": "Mit Ordnern sortierst du Einträge nur für dich. Andere sehen deine Ordner nicht, auch nicht bei gemeinsamen Tresoren. Ein Eintrag liegt in höchstens einem Ordner, und Ordner können Unterordner haben.",
 		"sectionTags": "Tags",
 		"navLabel": "Tresor",
 		"listLabel": "Einträge",
@@ -470,6 +472,9 @@
 		"totpPlaceholder": "Geheimnis oder otpauth-Link",
 		"markdownHint": "Überschriften, Listen und Fettdruck gehen mit Markdown.",
 		"discardBodyNamed": "Deine Änderungen an „{title}“ sind nicht gespeichert.",
+		"typeLossTitle": "Eingaben verwerfen?",
+		"typeLossBody": "Für den Typ „{type}“ gibt es diese Felder nicht: {fields}. Ihre Werte werden beim Wechsel verworfen.",
+		"typeLossConfirm": "Typ wechseln",
 		"sshMode": "Schlüssel",
 		"sshModeImport": "Importieren",
 		"sshModeGenerate": "Neu erzeugen",
@@ -1049,6 +1054,7 @@
 	},
 	"collections": {
 		"title": "Collections",
+		"info": "Eine Collection fasst Einträge aus verschiedenen Tresoren zu einem Thema zusammen, zum Beispiel alles zu einem Kunden. Ein Eintrag kann in mehreren Collections liegen und bleibt in seinem Tresor. Collections einer Organisation sehen auch ihre Mitglieder. Rechte ändern sie nicht: Jeder sieht nur, was er ohnehin öffnen darf.",
 		"personal": "Persönlich",
 		"assign": "Collection zuordnen",
 		"assignTitle": "{title} zuordnen",
@@ -1412,6 +1418,8 @@
 		}
 	},
 	"layout": {
+		"add": "Hinzufügen",
+		"whatAre": "Was sind {name}?",
 		"search": "Tresor durchsuchen",
 		"searchLabel": "Suchen",
 		"pages": "Seiten",

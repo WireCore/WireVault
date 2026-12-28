@@ -210,8 +210,13 @@ const offered = async () => {
 	return names;
 };
 const text = () => body().textContent ?? '';
-const typeLinks = () =>
-	qa('a[href^="#type:"]').map((a) => a.textContent.trim());
+// The types the filter of the list offers.
+const typeChoices = async () => {
+	await click('[data-testid=filter-type]');
+	const names = qa('[role=menuitemradio]').map((e) => e.textContent.trim());
+	await click('[data-testid=filter-type]');
+	return names;
+};
 
 beforeEach(() => {
 	n = 0;
@@ -384,7 +389,7 @@ test('item of an unreadable template shows its own labels', async () => {
 		'Unknown type'
 	);
 	// The type filter names it too.
-	expect(typeLinks()).toContain('Unknown type');
+	expect(await typeChoices()).toContain('Unknown type');
 	expect(text()).toContain('Serial');
 	expect(text()).toContain('X1');
 	expect(crypto.reconcileItem).not.toHaveBeenCalled();
@@ -428,7 +433,7 @@ test('reconciled item shows a new template field and keeps a removed one', async
 	expect(detail).toContain('22');
 	expect(detail).toContain('Note');
 	expect(detail).toContain('keep me');
-	expect(typeLinks()).toContain('Router');
+	expect(await typeChoices()).toContain('Router');
 
 	await click('[data-testid=edit]');
 	expect(
@@ -560,7 +565,7 @@ test('the search never finds templates or collections', async () => {
 		expect(await search(name)).toEqual([]);
 });
 
-test('change type keeps unmatched fields under other', async () => {
+test('a type change asks before it drops filled fields', async () => {
 	const login: ItemJs = {
 		type: 'login',
 		templateVersion: 1,
@@ -600,6 +605,20 @@ test('change type keeps unmatched fields under other', async () => {
 	expect(options('[data-testid=change-type]')).toContain('Router');
 	expect(options('[data-testid=change-type]')).toContain('Login');
 	await choose('[data-testid=change-type]', 't:own');
+	// The fields named as the editor shows them; no keeps type and values.
+	expect(ui.confirm).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({
+			description: en.editor.typeLossBody
+				.replace('{type}', 'Router')
+				.replace('{fields}', 'Username, PIN'),
+		})
+	);
+	expect(q<HTMLSelectElement>('[data-testid=change-type]')!.value).toBe(
+		'login'
+	);
+	expect(q('[data-testid=field-pin]')).not.toBeNull();
+	ui.confirm.mockResolvedValue(true);
+	await choose('[data-testid=change-type]', 't:own');
 	expect(crypto.changeItemType).toHaveBeenCalledWith(login, {
 		templateId: 'own',
 		template: ROUTER,
@@ -607,14 +626,17 @@ test('change type keeps unmatched fields under other', async () => {
 	// A preview in the editor: nothing is written yet.
 	const editor = q('[data-testid=item-editor]')!.textContent;
 	expect(editor).toContain('Router');
-	expect(q('[data-testid=field-pin]')).not.toBeNull();
-	expect(q('[data-testid=field-username]')).not.toBeNull();
+	expect(q('[data-testid=field-pin]')).toBeNull();
+	expect(q('[data-testid=field-username]')).toBeNull();
 	expect(save).not.toHaveBeenCalled();
 	expect(useItemsStore().items.get(id)!.item.type).toBe('login');
 
 	await click('[data-testid=save]');
 	expect(save).toHaveBeenCalledOnce();
-	expect(save.mock.calls[0][0].item).toEqual(changed);
+	expect(save.mock.calls[0][0].item).toEqual({
+		...changed,
+		sections: changed.sections.slice(0, 1),
+	});
 	expect(save.mock.calls[0][1]).toEqual(login);
 
 	// Back to a built-in type.

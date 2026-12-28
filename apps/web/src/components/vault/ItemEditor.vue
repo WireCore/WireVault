@@ -16,6 +16,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import type { FieldJs, ItemJs, SectionJs } from '@wirevault/core-wasm';
 	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
+	import { changeType as asType } from '@wirevault/client/lib/changeType';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import { uuidv7 } from '@wirevault/client/lib/uuid';
 	import { useDataStore } from '@wirevault/client/stores/data';
@@ -113,24 +114,42 @@
 	// Raised when a type change fails: the select starts over from the
 	// draft's type.
 	const typeReset = ref(0);
-	// Previews the draft as type `type`; only saving writes it.
+	// Previews the draft as type `type`; only saving writes it. Values the new
+	// type has no field for go only with the user's consent.
 	async function changeType(type: string) {
 		if (!type || type === draft.value.type) return;
 		error.value = '';
 		const def = data.templateFor(type, props.entry.vaultId);
 		try {
-			draft.value = await cryptoApi.changeItemType(
+			const { item, lost } = await asType(
 				copy(draft.value),
 				def
 					? { templateId: type.slice(2), template: copy(def) }
 					: { builtin: type }
 			);
+			if (lost.length && !(await dropFields(type, lost))) {
+				typeReset.value++;
+				return;
+			}
+			draft.value = item;
 			missing.value = [];
 		} catch (e) {
 			error.value = messageOf(e);
 			typeReset.value++;
 		}
 	}
+
+	const dropFields = (type: string, lost: FieldJs[]) =>
+		confirm({
+			title: t('editor.typeLossTitle'),
+			description: t('editor.typeLossBody', {
+				type: types.value.find((c) => c.value === type)?.label ?? type,
+				fields: lost.map(fieldLabel).join(', '),
+			}),
+			confirmLabel: t('editor.typeLossConfirm'),
+			cancelLabel: t('editor.cancel'),
+			status: 'danger',
+		});
 
 	function addField(section: SectionJs, type: string, at?: number) {
 		const field: FieldJs = {

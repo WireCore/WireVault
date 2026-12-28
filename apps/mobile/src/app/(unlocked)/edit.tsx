@@ -7,6 +7,7 @@ import {
 	confirm,
 } from '@wirecore/wirelayer-native';
 import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
+import { changeType as asType } from '@wirevault/client/lib/changeType';
 import { ApiError, errorCode } from '@wirevault/client/lib/errors';
 import { targetVault } from '@wirevault/client/model';
 import { useDataStore } from '@wirevault/client/stores/data';
@@ -246,12 +247,27 @@ export default function EditItem() {
 		setError('');
 		const def = data.templateFor(type, vaultId);
 		try {
-			const next = await cryptoApi.changeItemType(
+			const { item: next, lost } = await asType(
 				plain(draft!),
 				def
 					? { templateId: type.slice(2), template: plain(def) }
 					: { builtin: type }
 			);
+			// Values the new type has no field for go only with consent.
+			if (
+				lost.length &&
+				!(await confirm({
+					title: t('edit.typeLossTitle'),
+					description: t('edit.typeLossText', {
+						type: typeText(type, vaultId, locale).typeName,
+						fields: lost.map(fieldLabel).join(', '),
+					}),
+					confirmLabel: t('edit.typeLossConfirm'),
+					cancelLabel: t('edit.cancel'),
+					status: 'danger',
+				}))
+			)
+				return;
 			setMissing([]);
 			setDraft(next);
 		} catch (e) {

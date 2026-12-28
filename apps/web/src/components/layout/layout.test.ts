@@ -209,6 +209,19 @@ test('an action of the sidebar chosen on another page opens the vault, which run
 	expect(useNavStore().action).toEqual({ kind: 'folder', action: 'new' });
 });
 
+test('the header starts a new entry from every page, unless nothing is writable', async () => {
+	const router = await mountFrame('/settings');
+	const button = q<HTMLButtonElement>('[data-testid=new-item]')!;
+	button.click();
+	await flushPromises();
+	expect(router.currentRoute.value.name).toBe('home');
+	expect(useNavStore().action).toEqual({ kind: 'newItem' });
+	const items = useItemsStore();
+	items.vaults = [{ ...items.vaults[0], role: 'read' }];
+	await flushPromises();
+	expect(q<HTMLButtonElement>('[data-testid=new-item]')!.disabled).toBe(true);
+});
+
 test('a pending action goes when the vault locks before the vault page opens', async () => {
 	await mountFrame('/settings');
 	q<HTMLButtonElement>('[data-testid=folder-new]')!.click();

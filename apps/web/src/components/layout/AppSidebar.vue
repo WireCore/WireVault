@@ -39,7 +39,6 @@
 	import type { VaultInfo } from '@wirevault/client/stores/items';
 	import type { OrgInfo } from '@wirevault/client/stores/orgs';
 	import type { Filter } from '../vault/model';
-	import { BUILTIN_TYPES } from '@wirevault/ui/itemTypes';
 	import RotationStatus from '../vault/RotationStatus.vue';
 	import { DRAG_TYPE, droppedIds } from '../vault/selection';
 	import {
@@ -51,7 +50,8 @@
 	import { useEmergencyStore } from '@wirevault/client/stores/emergency';
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 	import { useSessionStore } from '@wirevault/client/stores/session';
-	import { useNavStore, type NavAction } from './nav';
+	import InfoButton from './InfoButton.vue';
+	import { useNavAct, useNavStore } from './nav';
 
 	const { t } = useI18n();
 	const route = useRoute();
@@ -82,39 +82,12 @@
 	const tags = computed(() =>
 		[...new Set([...items.metas.values()].flatMap((m) => m.tags))].sort()
 	);
-	// Custom types of the items, by template name.
-	const customTypes = computed(() => {
-		const found = new Map<string, string>();
-		for (const e of items.items.values()) {
-			const type = e.item.type;
-			if (!type.startsWith('t:') || e.deletedAt) continue;
-			const name = data.templateFor(type, e.vaultId)?.name;
-			if (name || !found.has(type))
-				found.set(type, name ?? t('types.unknown'));
-		}
-		return [...found]
-			.map(([value, label]) => ({ value, label }))
-			.sort((a, b) => a.label.localeCompare(b.label));
-	});
-
 	// Chosen on another page: the vault opens with it.
 	function select(next: Filter) {
 		nav.filter = next;
 		if (!onVault.value) void router.push({ name: 'home' });
 	}
-	// The dialogs live on the vault page: it runs the action, opened first.
-	// A navigation that ends elsewhere (a guard sent it to the unlock page,
-	// say) drops the action.
-	function act(next: NavAction) {
-		nav.request(next);
-		if (onVault.value) return;
-		const done = router.afterEach((to, _from, failure) => {
-			done();
-			if (failure || (to.name !== 'home' && to.name !== 'item'))
-				nav.action = null;
-		});
-		void router.push({ name: 'home' }).catch(() => (nav.action = null));
-	}
+	const act = useNavAct();
 
 	// Other accounts' vaults through emergency access: their own area per
 	// owner, never among the own vaults.
@@ -156,18 +129,6 @@
 			link(t('vault.filterFavorites'), { kind: 'favorites' }, Star),
 			link(t('vault.filterShared'), { kind: 'shared' }, Users),
 			link(t('vault.filterTrash'), { kind: 'trash' }, Trash2),
-			{
-				label: t('vault.sectionTypes'),
-				children: [
-					...BUILTIN_TYPES.map((value) => ({
-						value,
-						label: t(`templates.${value}.name`),
-					})),
-					...customTypes.value,
-				].map(({ value, label }) =>
-					link(label, { kind: 'type', value })
-				),
-			},
 			...(tags.value.length
 				? [
 						{
@@ -245,6 +206,8 @@
 	]);
 	const isVault = (id: string) =>
 		filter.value.kind === 'vault' && filter.value.value === id;
+	const isOrg = (id: string) =>
+		filter.value.kind === 'org' && filter.value.value === id;
 	// Whatever keeps the org from showing vaults, as a text; null: it is ready.
 	const waiting = (o: OrgInfo) =>
 		orgStore.recoveryNeeded.includes(o.id)
@@ -350,15 +313,21 @@
 				:data-testid="`group-${group.id}`"
 				class="flex flex-col gap-0.5"
 			>
-				<h3
-					v-if="group.org"
-					class="flex h-9 items-center gap-2.5 px-2.5 text-sm"
-					:title="group.name"
-				>
-					<Building2
-						class="size-4 shrink-0 text-muted"
-						aria-hidden="true"
-					/><span class="truncate">{{ group.name }}</span>
+				<!-- The org: all its vaults together. -->
+				<h3 v-if="group.org">
+					<Button
+						size="sm"
+						variant="text"
+						:leading-icon="Building2"
+						:class="row(isOrg(group.id))"
+						:title="group.name"
+						:data-testid="`filter-org-${group.id}`"
+						:aria-pressed="isOrg(group.id)"
+						@click="select({ kind: 'org', value: group.id })"
+						><span class="min-w-0 truncate">{{
+							group.name
+						}}</span></Button
+					>
 				</h3>
 				<p
 					v-if="group.org && waiting(group.org)"
@@ -460,11 +429,18 @@
 			>
 		</section>
 		<section class="flex flex-col gap-0.5">
-			<h2
-				class="flex h-7 items-center px-2.5 pt-2 text-xs font-semibold text-muted"
-			>
-				{{ t('collections.title') }}
-			</h2>
+			<div class="flex h-7 items-center gap-1 px-2.5 pt-2">
+				<h2 class="text-xs font-semibold text-muted">
+					{{ t('collections.title') }}
+				</h2>
+				<InfoButton
+					:title="
+						t('layout.whatAre', { name: t('collections.title') })
+					"
+					:text="t('collections.info')"
+					data-testid="collections-info"
+				/>
+			</div>
 			<div
 				v-for="group in collectionGroups"
 				:key="group.id"
@@ -537,9 +513,20 @@
 		</section>
 		<section class="flex flex-col gap-0.5">
 			<div class="flex h-7 items-center justify-between pt-2 ps-2.5">
-				<h2 class="text-xs font-semibold text-muted">
-					{{ t('vault.sectionFolders') }}
-				</h2>
+				<div class="flex items-center gap-1">
+					<h2 class="text-xs font-semibold text-muted">
+						{{ t('vault.sectionFolders') }}
+					</h2>
+					<InfoButton
+						:title="
+							t('layout.whatAre', {
+								name: t('vault.sectionFolders'),
+							})
+						"
+						:text="t('vault.foldersInfo')"
+						data-testid="folders-info"
+					/>
+				</div>
 				<IconButton
 					size="xs"
 					variant="text"

@@ -1086,6 +1086,43 @@ test('the item view shows a passkey without its private key', () => {
 	expect(w.html()).not.toContain('PRIVATE-KEY-MATERIAL');
 });
 
+test('a click on a row copies its one value, but not on its link', async () => {
+	const writeText = vi.fn().mockResolvedValue(undefined);
+	vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+	const view = (type: string, value: unknown) =>
+		mount(FieldView, {
+			attachTo: document.body,
+			props: { field: field('f', type, value), label: 'Field' },
+			global: {
+				plugins: [
+					createI18n({
+						legacy: false,
+						locale: 'de',
+						messages: { en, de },
+					}),
+				],
+			},
+		});
+	for (const type of ['text', 'concealed', 'multiline']) {
+		const w = view(type, 'value');
+		await w.get('[data-testid=field-f] span').trigger('click');
+		expect(w.emitted('copied'), type).toHaveLength(1);
+		expect(writeText).toHaveBeenLastCalledWith('value');
+		// The button itself copies once, not twice.
+		await w.get('[data-part=trigger]').trigger('click');
+		expect(w.emitted('copied'), type).toHaveLength(2);
+		w.unmount();
+	}
+	const url = view('url', 'https://bank.example/');
+	await url.get('a').trigger('click');
+	expect(url.emitted('copied')).toBeUndefined();
+	// Several values, or none to copy.
+	const flag = view('boolean', true);
+	await flag.get('[data-testid=field-f]').trigger('click');
+	expect(flag.emitted('copied')).toBeUndefined();
+	vi.unstubAllGlobals();
+});
+
 test('a url field is a link unless its value is a regular expression', () => {
 	const view = (extra: object) =>
 		mount(FieldView, {

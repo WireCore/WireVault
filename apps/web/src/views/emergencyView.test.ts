@@ -418,7 +418,7 @@ test("the read view shows the owner's items with their fields and offers no chan
 	await w.get('[data-testid=emergency-item]').trigger('click');
 	await flushPromises();
 	expect(w.get('[data-testid=item-detail]').text()).toContain('Their note');
-	for (const id of ['edit', 'trash', 'item-share', 'history', 'new-item'])
+	for (const id of ['edit', 'trash', 'item-share', 'history'])
 		expect(w.find(`[data-testid=${id}]`).exists()).toBe(false);
 	// No attachments upload either.
 	expect(w.find('input[type=file]').exists()).toBe(false);

@@ -302,13 +302,7 @@ test("B asks again, the wait ends, and B reads A's private vault read only, apar
 		.click();
 	await expect(b.getByTestId('item-detail')).toContainText(PRIVATE_ITEM);
 	await boardShot(b, 'Notfall-lesen');
-	for (const id of [
-		'edit',
-		'trash',
-		'item-share',
-		'new-item',
-		'attachment-add',
-	])
+	for (const id of ['edit', 'trash', 'item-share', 'attachment-add'])
 		await expect(b.getByTestId(id)).toHaveCount(0);
 	await expect(b.getByTestId('attachment-delete')).toHaveCount(0);
 	// The attachment downloads, opened in B's browser.

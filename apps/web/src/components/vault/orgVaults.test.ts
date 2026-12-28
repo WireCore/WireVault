@@ -192,6 +192,50 @@ afterEach(() => {
 
 // --- sidebar -------------------------------------------------------------
 
+test('an organisation shows the entries of all its vaults and takes new ones', async () => {
+	useItemsStore().vaults = [
+		vaultInfo({}),
+		vaultInfo({ id: 'v2', name: 'Read', orgId: 'o1', role: 'read' }),
+		vaultInfo({ id: 'v3', name: 'Team', orgId: 'o1', role: 'write' }),
+		vaultInfo({ id: 'v4', name: 'Else', orgId: 'o2' }),
+	];
+	setOrgs([orgInfo('o1'), orgInfo('o2')]);
+	put('v1', 'mine');
+	put('v2', 'b');
+	put('v3', 'a');
+	put('v4', 'else');
+	crypto.newItem.mockResolvedValue(note(''));
+	await mountVault();
+	await click('[data-testid=filter-org-o1]');
+	expect(titles()).toEqual(['a', 'b']);
+	expect(q('h1')!.textContent).toContain('Org o1');
+	expect(q('[data-testid=filter-org-o1]')!.getAttribute('aria-pressed')).toBe(
+		'true'
+	);
+	// A new entry goes to a vault of the org that takes it, not the private one.
+	await newItem('note');
+	expect(q<HTMLSelectElement>('[data-testid=editor-vault]')!.value).toBe(
+		'v3'
+	);
+});
+
+test('the type filter works within a vault and is cleared at its chip', async () => {
+	put('v1', 'note');
+	const login = put('v1', 'login');
+	login.item.type = 'login';
+	await mountVault();
+	await click('[data-testid=vault-v1]');
+	await click('[data-testid=filter-type]');
+	qa('[role=menuitemradio]')
+		.find((e) => e.textContent.trim() === en.templates.login.name)!
+		.click();
+	await flushPromises();
+	expect(titles()).toEqual(['login']);
+	expect(q('h1')!.textContent).toContain('Private');
+	await click('[data-testid=filter-type-clear]');
+	expect(titles()).toEqual(['login', 'note']);
+});
+
 test('the sidebar groups readable vaults by organisation; waiting orgs show their hint instead', async () => {
 	useItemsStore().vaults = [
 		vaultInfo({}),

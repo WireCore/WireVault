@@ -2,7 +2,7 @@
 	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { RouterLink, useRouter } from 'vue-router';
-	import { Lock, Search } from '@lucide/vue';
+	import { Lock, Plus, Search } from '@lucide/vue';
 	import {
 		Avatar,
 		Button,
@@ -16,7 +16,9 @@
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useSessionStore } from '@wirevault/client/stores/session';
 	import { useVaultStore } from '@wirevault/client/stores/vault';
+	import { targetVault } from '@wirevault/client/model';
 	import { useAppHost } from '../../host';
+	import { useNavAct } from './nav';
 
 	const { t } = useI18n();
 	const router = useRouter();
@@ -24,6 +26,11 @@
 	const session = useSessionStore();
 	const vault = useVaultStore();
 	const host = useAppHost();
+	const act = useNavAct();
+	// Known vaults, but none to write to.
+	const readOnly = computed(
+		() => items.vaults.length > 0 && !targetVault(items.vaults)
+	);
 
 	// Quick search (Ctrl K / ⌘ K): the items outside the trash, then actions.
 	const searchOpen = ref(false);
@@ -90,17 +97,34 @@
 	<div
 		class="grid min-h-14 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 pe-4 md:grid-cols-[minmax(0,1fr)_minmax(0,420px)_minmax(0,1fr)]"
 	>
-		<Button
-			variant="outline"
-			:leading-icon="Search"
-			class="h-9 w-full min-w-0 justify-start font-normal text-muted md:col-start-2"
-			data-testid="quick-search"
-			@click="searchOpen = true"
-			><span class="min-w-0 flex-1 truncate text-start">{{
-				t('layout.search')
-			}}</span
-			><Kbd hotkey="mod+k" class="max-sm:hidden"
-		/></Button>
+		<!-- "New item" lies in the field's end: beside the search button, as a
+		button cannot hold another. -->
+		<div class="relative min-w-0 md:col-start-2">
+			<Button
+				variant="outline"
+				:leading-icon="Search"
+				class="h-9 w-full min-w-0 justify-start pe-12 sm:pe-[7.25rem] font-normal text-muted"
+				data-testid="quick-search"
+				@click="searchOpen = true"
+				><span class="min-w-0 flex-1 truncate text-start">{{
+					t('layout.search')
+				}}</span
+				><Kbd hotkey="mod+k" class="max-sm:hidden"
+			/></Button>
+			<Button
+				:leading-icon="Plus"
+				:title="t('editor.newItem')"
+				variant="primary"
+				size="xs"
+				class="absolute end-1.5 top-1.5"
+				data-testid="new-item"
+				:disabled="readOnly"
+				@click="act({ kind: 'newItem' })"
+				><span class="max-sm:sr-only">{{
+					t('layout.add')
+				}}</span></Button
+			>
+		</div>
 		<div class="flex items-center gap-3 justify-self-end">
 			<Button
 				variant="text"

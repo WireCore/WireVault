@@ -133,7 +133,7 @@ Numbers (`key_id`, versions) are u32 big-endian, 4 bytes, as a field.
 | `wirevault/user-key/v1`   | `user_id` (UTF-8), `key_id` (u32), `kind` (`password` or `recovery_code`, UTF-8) | the wraps of the account's private key          |
 | `wirevault/vault-key/v1`  | `vault_id`, `vault_key_version` (u32)                                            | X25519 wrap of the vault key in `VaultGrant`    |
 | `wirevault/vault-name/v1` | `vault_id`, `vault_key_version` (u32)                                            | vault name, sealed with the vault key           |
-| `wirevault/vault-icon/v1` | `vault_id`, `vault_key_version` (u32) | vault picture, sealed with the vault key |
+| `wirevault/vault-icon/v1` | `vault_id`, `vault_key_version` (u32)                                            | vault picture, sealed with the vault key        |
 | `wirevault/item-key/v1`   | `vault_id`, `vault_key_version` (u32)                                            | item key, sealed with the vault key             |
 | `wirevault/item-blob/v1`  | `item_id`, `item_key_version` (u32), `schema_version` (u32)                      | item content, sealed with the item key          |
 | `wirevault/folder/v1`     | `user_id`, `folder_id`                                                           | folder name, sealed with the `user_data_key`    |
@@ -1392,7 +1392,7 @@ them until the rotation is done.
 | Method | Path                            | Who    | Body                                                                                                       | Success                                    |
 | ------ | ------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
 | GET    | `/vaults/:id/rotation`          | manage | none                                                                                                       | `200` see below                            |
-| POST   | `/vaults/:id/rotation`          | manage | `{ fromVersion, toVersion, name?, icon?, link?, grants? }`                                                        | `204`                                      |
+| POST   | `/vaults/:id/rotation`          | manage | `{ fromVersion, toVersion, name?, icon?, link?, grants? }`                                                 | `204`                                      |
 | GET    | `/vaults/:id/rotation/items`    | write  | query `limit` (50), `after`                                                                                | `200` the pending items with their history |
 | POST   | `/vaults/:id/rotation/items`    | write  | `{ items: [{ id, revision, vaultKeyVersion, itemKey?, itemKeyVersion?, data?, history?, attachments? }] }` | `200 { conflicts, remaining }`             |
 | PUT    | `/vaults/:id/rotation/grants`   | manage | `{ toVersion, grants }`                                                                                    | `204`                                      |
@@ -2329,7 +2329,9 @@ otherwise the type is unknown and the item shows with its own labels.
   the item becomes a new item of the target with the same title and unknown
   keys; fields that match keep their values; of the others, those with a value
   move to a section `other` (`other-2`, … on a clash), keep their type and
-  lose their `role`, and blank ones stay behind. Saving writes the change.
+  lose their `role`, and blank ones stay behind. The apps do not keep that
+  section (`changeType`, `packages/client/src/lib/changeType.ts`): they name
+  the fields, ask, and discard the values. Saving writes the change.
 - The export holds such items with their fields and labels; templates and
   collections are not exported.
 
@@ -4883,9 +4885,9 @@ rejected). Ids are UUIDv7 in lower case. Errors common to all: `400 V-IP`,
 
 | Method | Path                              | Body                                                                                            | If-Match | Success                                                              | Errors                                                                                                                    |
 | ------ | --------------------------------- | ----------------------------------------------------------------------------------------------- | -------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/sync`                    | none                                                                                            |          | `200 { image, vaults, items, folders, metas }`                              |                                                                                                                           |
-| POST   | `/api/v1/vaults`                  | `{ id, name, icon?, keyVersion: 1, grant: { envelope } }`                                              |          | `201` vault                                                          | `409 VA-EX`                                                                                                               |
-| PATCH  | `/api/v1/vaults/:id`              | `{ name?, icon? }`                                                                                      | yes      | `200 { revision }`                                                   | `404 VA-NF`, `403 A-NATR`, `409 S-CF`                                                                                     |
+| GET    | `/api/v1/sync`                    | none                                                                                            |          | `200 { image, vaults, items, folders, metas }`                       |                                                                                                                           |
+| POST   | `/api/v1/vaults`                  | `{ id, name, icon?, keyVersion: 1, grant: { envelope } }`                                       |          | `201` vault                                                          | `409 VA-EX`                                                                                                               |
+| PATCH  | `/api/v1/vaults/:id`              | `{ name?, icon? }`                                                                              | yes      | `200 { revision }`                                                   | `404 VA-NF`, `403 A-NATR`, `409 S-CF`                                                                                     |
 | DELETE | `/api/v1/vaults/:id`              | none                                                                                            | yes      | `204`                                                                | `404 VA-NF`, `403 A-NATR`, `409 VA-NE`/`S-CF`                                                                             |
 | POST   | `/api/v1/vaults/:id/items/import` | `{ items[≤100] }`, see [Import and history routes](#import-and-history-routes-1c)               |          | `201 { imported }`                                                   | `404 VA-NF`, `403 A-NATR`, `409 IT-EX`                                                                                    |
 | GET    | `/api/v1/vaults/:id/history`      | query `after?`, `limit` (1 to 500)                                                              |          | `200 { entries, next }`                                              | `404 VA-NF`                                                                                                               |

@@ -89,8 +89,10 @@
 		"filterFavorites": "Favorites",
 		"filterShared": "Shared with me",
 		"filterTrash": "Trash",
-		"sectionTypes": "Types",
+		"allTypes": "All types",
+		"filterType": "Filter by type",
 		"sectionFolders": "Folders",
+		"foldersInfo": "Folders sort items just for you. Nobody else sees your folders, even in shared vaults. An item is in one folder at most, and folders can have subfolders.",
 		"sectionTags": "Tags",
 		"navLabel": "Vault",
 		"listLabel": "Items",
@@ -470,6 +472,9 @@
 		"totpPlaceholder": "Secret or otpauth link",
 		"markdownHint": "Headings, lists and bold text work with Markdown.",
 		"discardBodyNamed": "Your changes to “{title}” are not saved.",
+		"typeLossTitle": "Discard entries?",
+		"typeLossBody": "The type “{type}” has no place for these fields: {fields}. Their values are discarded when you change the type.",
+		"typeLossConfirm": "Change type",
 		"sshMode": "Key",
 		"sshModeImport": "Import",
 		"sshModeGenerate": "Generate new",
@@ -1049,6 +1054,7 @@
 	},
 	"collections": {
 		"title": "Collections",
+		"info": "A collection groups items from different vaults by topic, for example everything about one customer. An item can be in several collections and stays in its vault. An organisation's collections are visible to its members too. They do not change permissions: everyone sees only what they can open anyway.",
 		"personal": "Personal",
 		"assign": "Assign to collection",
 		"assignTitle": "Assign {title}",
@@ -1412,6 +1418,8 @@
 		}
 	},
 	"layout": {
+		"add": "Add",
+		"whatAre": "What are {name}?",
 		"search": "Search the vault",
 		"searchLabel": "Search",
 		"pages": "Pages",

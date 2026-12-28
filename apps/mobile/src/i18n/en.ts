@@ -263,6 +263,10 @@ export const en: Record<keyof typeof de, string> = {
 	'edit.discardText': 'Your changes to this item are not saved.',
 	'edit.discard': 'Discard',
 	'edit.keepEditing': 'Keep editing',
+	'edit.typeLossTitle': 'Discard entries?',
+	'edit.typeLossText':
+		'The type “{type}” has no place for these fields: {fields}. Their values are discarded when you change the type.',
+	'edit.typeLossConfirm': 'Change type',
 	'edit.trash': 'Move to trash',
 	'edit.trashTitle': 'Move this item to the trash?',
 	'edit.trashConfirm': 'Move',

@@ -13,13 +13,20 @@ All notable changes to WireVault are documented here. The format follows
   desktop app. The last 20 values stay in memory until the vault locks.
 - Vaults can have a picture. It is encrypted with the key of the vault.
 - The account picture from WireCloud is shown instead of the initials.
+- The sidebar explains collections and folders behind an info button.
 
 ### Changed
 
-- The search sits in the middle of the header, and the list of entries has
-  icons for search, sorting and a new entry.
+- The search sits in the middle of the header, with the button for a new entry
+  in it. The list of entries has icons for search, sorting and the filter by
+  type, which moved there from the sidebar and works within a vault or folder.
+- An organisation in the sidebar can be chosen: it shows the entries of all its
+  vaults.
+- The fields of an entry are more compact, and a click anywhere on a row copies
+  its value.
+- Changing the type of an entry warns before it discards values the new type
+  has no field for. Before, they were kept in a section of their own.
 - Dialogs show their title in the header row, next to the close button.
-
 - The desktop app and the browser extension carry the WireVault logo as their
   icon instead of the placeholder padlock.
 - The web app shows the logo in the browser tab.

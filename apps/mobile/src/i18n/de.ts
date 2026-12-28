@@ -283,6 +283,10 @@ export const de = {
 		'Deine Änderungen an diesem Eintrag sind nicht gespeichert.',
 	'edit.discard': 'Verwerfen',
 	'edit.keepEditing': 'Weiter bearbeiten',
+	'edit.typeLossTitle': 'Eingaben verwerfen?',
+	'edit.typeLossText':
+		'Für den Typ „{type}“ gibt es diese Felder nicht: {fields}. Ihre Werte werden beim Wechsel verworfen.',
+	'edit.typeLossConfirm': 'Typ wechseln',
 	'edit.trash': 'In den Papierkorb',
 	'edit.trashTitle': 'Eintrag in den Papierkorb legen?',
 	'edit.trashConfirm': 'Verschieben',

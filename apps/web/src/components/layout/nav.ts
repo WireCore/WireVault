@@ -1,12 +1,14 @@
 import { defineStore } from 'pinia';
 import { ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import type { DataScope } from '@wirevault/client/stores/data';
 import { useSessionStore } from '@wirevault/client/stores/session';
 import { useVaultStore } from '@wirevault/client/stores/vault';
 import type { Filter } from '../vault/model';
 
-/// What the sidebar asks the vault page to do (its dialogs live there).
+/// What the sidebar and the header ask the vault page to do (its dialogs live there).
 export type NavAction =
+	| { kind: 'newItem' }
 	| { kind: 'folder'; action: 'new' | 'rename' | 'move' | 'delete' }
 	| { kind: 'createVault'; orgId: string }
 	| {
@@ -61,3 +63,22 @@ export const useNavStore = defineStore('nav', () => {
 	);
 	return { filter, action, request, take };
 });
+
+/// Runs an action of the frame. The dialogs live on the vault page: it is
+/// opened first. A navigation that ends elsewhere (a guard sent it to the
+/// unlock page, say) drops the action.
+export function useNavAct() {
+	const nav = useNavStore();
+	const route = useRoute();
+	const router = useRouter();
+	const onVault = (name: unknown) => name === 'home' || name === 'item';
+	return (next: NavAction) => {
+		nav.request(next);
+		if (onVault(route.name)) return;
+		const done = router.afterEach((to, _from, failure) => {
+			done();
+			if (failure || !onVault(to.name)) nav.action = null;
+		});
+		void router.push({ name: 'home' }).catch(() => (nav.action = null));
+	};
+}

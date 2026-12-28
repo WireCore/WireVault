@@ -13,7 +13,7 @@ import type {
 
 export type Filter =
 	| { kind: 'all' | 'favorites' | 'trash' | 'shared' }
-	| { kind: 'type' | 'folder' | 'tag' | 'vault'; value: string }
+	| { kind: 'org' | 'folder' | 'tag' | 'vault'; value: string }
 	| { kind: 'collection'; scope: DataScope; id: string };
 export type Sort = 'name' | 'modified' | 'created' | 'lastUsed';
 
@@ -74,21 +74,32 @@ export function visible(
 	query: string,
 	sort: Sort,
 	orgMetas = new Map<string, OrgMeta>(),
-	shared = new Map<string, SharedInfo>()
+	shared = new Map<string, SharedInfo>(),
+	vaults: VaultInfo[] = [],
+	// Only items of this type; empty: every type.
+	type = ''
 ) {
 	const meta = (e: DecryptedItem) => metas.get(e.id) ?? NO_META;
 	const subtree =
 		filter.kind === 'folder' ? withSubfolders(filter.value, folders) : null;
+	const orgVaults =
+		filter.kind === 'org'
+			? new Set(
+					vaults
+						.filter((v) => v.orgId === filter.value)
+						.map((v) => v.id)
+				)
+			: null;
 	const needle = fold(query.trim());
 	const list = [...all].filter((e) => {
+		if (type && e.item.type !== type) return false;
 		if (filter.kind === 'trash') return e.deletedAt !== null;
 		if (e.deletedAt) return false;
 		if (filter.kind === 'vault' && e.vaultId !== filter.value) return false;
+		if (orgVaults && !orgVaults.has(e.vaultId)) return false;
 		if (filter.kind === 'shared' && !shared.has(e.id)) return false;
 		const m = meta(e);
 		if (filter.kind === 'favorites' && !m.favorite) return false;
-		if (filter.kind === 'type' && e.item.type !== filter.value)
-			return false;
 		if (filter.kind === 'tag' && !m.tags.includes(filter.value))
 			return false;
 		if (subtree && !(m.folderId && subtree.has(m.folderId))) return false;
