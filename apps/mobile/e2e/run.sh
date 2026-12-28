@@ -117,7 +117,7 @@ if [ "$from" -le 3 ]; then
 # 3. Another account while a change waits: one change in the app's database
 # (no editing exists yet), the old account's sessions ended at the server.
 "$adb" shell am force-stop net.wirecore.wirevault </dev/null
-db=/home/wiifree/Projects/WireCore/Intern/WireVault/WireVault-mobile/tmp/e2e-wirevault.db
+db=/home/wiifree/Projects/WireCore/Intern/WireVault/WireVault/tmp/e2e-wirevault.db
 "$adb" exec-out run-as net.wirecore.wirevault cat files/SQLite/wirevault.db </dev/null >"$db"
 user=$(sql "SELECT id FROM User WHERE email = 'mobile@example.com'")
 docker exec -w /workspace wirevault_mobile_dev node apps/mobile/e2e/pending.mjs \
@@ -269,7 +269,7 @@ fi
 # (also when cut off) the providers are what they were and the page is gone.
 if [ "$from" -le 10 ] && [ "$to" -ge 10 ]; then
 	docker exec -w /workspace wirevault_mobile_dev npx tsx apps/mobile/e2e/items.mjs mobile@example.com autofill
-	web=/home/wiifree/Projects/WireCore/Intern/WireVault/WireVault-mobile/apps/web/dist/e2e-passkeys
+	web=/home/wiifree/Projects/WireCore/Intern/WireVault/WireVault/apps/web/dist/e2e-passkeys
 	provider=net.wirecore.wirevault/net.wirecore.wirevault.autofill.WirevaultCredentialService
 	services=$(setting secure credential_service)
 	primary=$(setting secure credential_service_primary)
@@ -289,7 +289,7 @@ if [ "$from" -le 10 ] && [ "$to" -ge 10 ]; then
 	trap 'restore_passkeys; kill $toucher' EXIT
 	trap 'exit 130' INT TERM
 	mkdir -p "$web"
-	cp /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault-mobile/apps/mobile/e2e/passkeys/rp/* "$web/"
+	cp /home/wiifree/Projects/WireCore/Intern/WireVault/WireVault/apps/mobile/e2e/passkeys/rp/* "$web/"
 	adb_try shell settings put secure credential_service "$provider"
 	adb_try shell settings put secure credential_service_primary "$provider"
 	flows passkeys || status=$?

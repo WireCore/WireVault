@@ -203,7 +203,9 @@ appId: net.wirecore.wirevault
       timeout: 40000
 - tapOn:
       id: item-back
-# Deleted with their sublevels; the entry stays.
+# Deleted with their sublevels; the entry stays. The open sheet hides the rows
+# from Maestro, and a swipe that starts on it as it closes costs the next tap:
+# each time its button goes first.
 - tapOn:
       id: vault-switch
 - scrollUntilVisible:
@@ -217,6 +219,10 @@ appId: net.wirecore.wirevault
       id: node-save
 - extendedWaitUntil:
       notVisible:
+          id: node-save
+      timeout: 15000
+- extendedWaitUntil:
+      notVisible:
           id: scope-collection-Norden
       timeout: 15000
 - scrollUntilVisible:
@@ -227,6 +233,10 @@ appId: net.wirecore.wirevault
 - tapOn: 'Delete'
 - tapOn:
       id: node-save
+- extendedWaitUntil:
+      notVisible:
+          id: node-save
+      timeout: 15000
 - extendedWaitUntil:
       notVisible:
           id: scope-collection-Testkunden
@@ -252,6 +262,10 @@ appId: net.wirecore.wirevault
 - assertVisible: '“Heimnetz” and 2 subfolders are deleted. The items are kept.'
 - tapOn:
       id: node-save
+- extendedWaitUntil:
+      notVisible:
+          id: node-save
+      timeout: 15000
 - extendedWaitUntil:
       notVisible:
           id: scope-folder-Privat / Arbeit / Heimnetz
