@@ -31,9 +31,10 @@ All notable changes to WireVault are documented here. The format follows
   private vaults they become folders of that vault, for entries of shared vaults
   personal collections, so nobody else sees their names. With many entries this
   takes a few minutes and goes on after the next unlock if it was interrupted.
-- Update the desktop apps together with the server. Older versions cannot create
-  folders, do not show the new ones, and cannot renew the key of a vault that has
-  folders.
+- Update the desktop and phone apps together with the server. Older versions cannot
+  create folders, do not show the new ones, and cannot renew the key of a vault that
+  has folders. A desktop or phone app of 0.1.0-rc.3 that changes the organisation
+  collections of an entry takes it out of its folder, for everyone in the vault.
 - An emergency contact with access to view can also read the folder names of your
   private vaults.
 - The export contains all folders of the chosen vaults, and an import creates its

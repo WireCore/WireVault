@@ -63,7 +63,9 @@ export function convertFolders(): Promise<{ left: number }> {
 	)
 		return Promise.resolve({ left: 0 });
 	const unlocked = items.unlockCheck();
-	// A new account key reseals all metas and folders: not at the same time.
+	// The first collection makes the user's data vault, with a grant to the
+	// account key: while that key is replaced it would make the server refuse
+	// the replacement (409 K-SET).
 	const alive = () => unlocked() && !vault.accountRotating;
 	const run = {
 		alive,

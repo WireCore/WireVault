@@ -442,6 +442,22 @@ test('a place in a folder that is gone counts as the top level', async () => {
 	expect(items.placeOf('unknown')).toBeNull();
 });
 
+test('an org meta without folderId, as 0.1.0-rc.3 writes it, puts the item at the top level', async () => {
+	storeTree('v1', { folders: [folder('a')] });
+	storePlace('i1', { collections: ['c1'], folderId: 'a' });
+	const items = useItemsStore();
+	await items.load();
+	expect(items.placeOf('i1')).toBe('a');
+	storePlace('i1', { collections: ['c1'] }, 2);
+	await items.load();
+	expect(items.placeOf('i1')).toBeNull();
+	expect(items.items.has('i1')).toBe(true);
+	expect(items.orgMetas.get('i1')?.collections).toEqual(['c1']);
+	// It can be put back.
+	await items.placeItem('i1', 'a');
+	expect(items.placeOf('i1')).toBe('a');
+});
+
 test('setCollection leaves the folder of an item', async () => {
 	vaults = [
 		vaultDto('v1', { orgId: 'o1', via: 'member' }),
