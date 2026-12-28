@@ -34,6 +34,7 @@ const active = {
 };
 const registration = { active };
 
+const reload = vi.fn();
 const settled = () => new Promise((done) => setTimeout(done));
 const leave = () => window.dispatchEvent(new Event('pagehide'));
 const comeBack = () =>
@@ -49,14 +50,17 @@ beforeAll(async () => {
 			getRegistration: async () => registration,
 		},
 	});
-	startHandover();
+	startHandover(reload);
 	await settled();
 });
 beforeEach(async () => {
+	store.status = 'locked';
+	await nextTick();
 	store.status = 'unlocked';
 	await nextTick();
 	await settled();
 	store.unlockWithKey.mockClear();
+	reload.mockClear();
 });
 
 test('the next page opens with the key the last one left, once', async () => {
@@ -68,15 +72,37 @@ test('the next page opens with the key the last one left, once', async () => {
 	expect(store.unlockWithKey).toHaveBeenCalledOnce();
 });
 
-test('a page brought back from the cache takes its key back: a lock and a reload stay locked', async () => {
+test('an open page brought back from the cache starts again and opens with the key it left', async () => {
+	leave();
+	comeBack();
+	expect(reload).toHaveBeenCalledOnce();
 	leave();
 	expect(kept.size).toBe(1);
+	await resume();
+	expect(store.unlockWithKey).toHaveBeenCalledOnce();
+	expect(kept.size).toBe(0);
+});
+
+test('an open page brought back after a later page was locked opens nothing', async () => {
+	leave();
+	// The later page of the tab took the key and was locked: it left none.
+	await resume();
+	store.unlockWithKey.mockClear();
 	comeBack();
-	await vi.waitFor(() => expect(kept.size).toBe(0));
-	store.status = 'locked';
-	await nextTick();
+	expect(reload).toHaveBeenCalledOnce();
 	leave();
 	await resume();
+	expect(kept.size).toBe(0);
 	expect(store.unlockWithKey).not.toHaveBeenCalled();
-	expect(store.status).toBe('locked');
+});
+
+test('a locked page brought back from the cache drops the key a later page left', async () => {
+	leave();
+	store.status = 'locked';
+	await nextTick();
+	comeBack();
+	await vi.waitFor(() => expect(kept.size).toBe(0));
+	expect(reload).not.toHaveBeenCalled();
+	await resume();
+	expect(store.unlockWithKey).not.toHaveBeenCalled();
 });
