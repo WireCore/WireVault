@@ -334,10 +334,10 @@ In a managed organisation WireCloud owns members, roles and teams:
 private area of an account (`WcPlan.suspendedAt`); `org.resumed` frees it.
 A suspended area stays **readable and exportable**. These writes answer
 `409 WC-SUS` with `details.scope` `org` or `private`: creating, renaming
-and deleting vaults, creating, changing, trashing, restoring and purging
-items, imports, org collection assignments and vault grants. Key routes,
-rotation, key requests, recovery, folders, personal item data and policies
-keep working. The web app shows a banner per suspended area and offers no
+and deleting vaults, changing their folders, creating, changing, trashing,
+restoring and purging items, imports, putting an item into a folder or an org
+collection, and vault grants. Key routes, rotation, key requests, recovery,
+personal item data and policies keep working. The web app shows a banner per suspended area and offers no
 change there.
 
 While an organisation is suspended, neither a sign-in nor the target state
