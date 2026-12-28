@@ -432,10 +432,7 @@ jobs:
             - run: npm test -w @wirevault/extension
             - run: npm run build -w @wirevault/extension
             - run: npm run build:firefox -w @wirevault/extension
-            # Drop the override once the placeholder icons are replaced.
             - run: npm run zip -w @wirevault/extension
-              env:
-                  WIREVAULT_ALLOW_PLACEHOLDER_ICONS: 1
 
     # The desktop app on Linux: its WebView tests, the frontend build the Rust
     # crate embeds, clippy and the Rust tests (OpenSSH and dbus-daemon from the

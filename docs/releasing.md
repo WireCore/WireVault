@@ -159,7 +159,7 @@ docker compose exec -T wirevault_dev sh -c 'cd /workspace && npm run zip -w @wir
 docker compose exec -T wirevault_dev sh -c 'cd /workspace && npm run lint:firefox -w @wirevault/extension'
 ```
 
-The script refuses while `apps/extension/public/icons/*.png` are still the
+The script refuses when `apps/extension/public/icons/*.png` are the old
 generated placeholder padlocks (`WIREVAULT_ALLOW_PLACEHOLDER_ICONS=1` allows a
 local test package only). After the build it also checks both built manifests
 and scripts (`scripts/extension-check.mjs`): no `host_permissions`, no
@@ -194,11 +194,8 @@ script refuses it). For the store review: `nativeMessaging` is optional and
 only asked when the user pairs with the desktop app; it talks only to the host
 `com.wirecore.wirevault` that the WireVault desktop app installs.
 
-Pre-upload checklist: real icons in place (the files in
-`apps/extension/public/icons/` are placeholders until replaced; the hash in
-`scripts/extension-zip.mjs` stays as it is, the script only blocks the
-placeholder's hash, so the replacement unblocks it); manifests checked; lint
-has 0 errors; the privacy answers below match the code.
+Pre-upload checklist: manifests checked; lint has 0 errors; the privacy
+answers below match the code.
 
 `web-ext lint` must report 0 errors. Known warnings: four
 `UNSAFE_VAR_ASSIGNMENT` for `innerHTML`, all inside the bundled Vue runtime,
@@ -228,7 +225,7 @@ code).
 1. Developer dashboard, new item (later: the item's Package tab), upload
    `wirevault-extension-X.Y.Z-chrome.zip`.
 2. Store listing: use the texts below, screenshots of the popup (1280x800), the
-   128 px icon (the final one, not the placeholder).
+   128 px icon.
 3. Privacy tab: single purpose "Fill and save passwords from the user's own
    WireVault server". Permission justifications: the table above. Remote code:
    no. Data use: tick "Authentication information" (passwords and passkeys,
@@ -316,9 +313,8 @@ storage) until the user confirms saving it, and is discarded otherwise.
 
 ### CI
 
-The `extension` job in `ci.yml` builds the zips (`npm run zip`, with
-`WIREVAULT_ALLOW_PLACEHOLDER_ICONS=1` while the icons are placeholders: remove
-that line when they are replaced). It does not lint with `web-ext` and
+The `extension` job in `ci.yml` builds the zips (`npm run zip`). It does not
+lint with `web-ext` and
 `release.yml` does not attach the zips to the release; both are done by hand.
 
 ## Desktop app updates
@@ -621,9 +617,6 @@ On the release candidate, with a test account on a test server.
 
 ### 4. Stores
 
-- [ ] Real icons in `apps/extension/public/icons/` (the zip script refuses
-      the placeholders), and the `WIREVAULT_ALLOW_PLACEHOLDER_ICONS=1` line
-      removed from the `extension` job of `ci.yml`.
 - [ ] Upload to the [Chrome Web Store](#chrome-web-store),
       [Edge Add-ons](#edge-add-ons) and [Firefox Add-ons](#firefox-add-ons-amo)
       as described above.
