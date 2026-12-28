@@ -10,6 +10,7 @@ All notable changes to WireVault are documented here. The format follows
 
 - The desktop app and the browser extension carry the WireVault logo as their
   icon instead of the placeholder padlock.
+- The web app shows the logo in the browser tab.
 
 ## [0.1.0-rc.3] - 2026-12-27
 
