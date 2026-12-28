@@ -96,6 +96,7 @@ test('reconcileItem adds new template fields and keeps the old ones', () => {
 test('changeItemType takes a built-in type or a template', () => {
 	const login = newItem('login');
 	login.sections[0].fields[0].value = 'admin';
+	login.sections[0].fields[1].value = 'secret';
 	const t = template(1, [
 		field('b', 'text', 'Benutzer', { role: 'username' }),
 	]);
