@@ -1,5 +1,4 @@
-import { beforeAll, beforeEach, expect, test, vi } from 'vitest';
-import { nextTick } from 'vue';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 const store = await vi.hoisted(async () => {
 	const { reactive } = await import('vue');
@@ -11,11 +10,12 @@ const store = await vi.hoisted(async () => {
 		}),
 	});
 });
+const exportKey = vi.hoisted(() => vi.fn<() => Promise<Uint8Array>>());
 vi.mock('@wirevault/client/stores/vault', () => ({
 	useVaultStore: () => store,
 }));
 vi.mock('@wirevault/client/crypto/cryptoApi', () => ({
-	cryptoApi: { exportKey: async () => new Uint8Array([1, 2, 3]) },
+	cryptoApi: { exportKey },
 }));
 
 import { resume, startHandover } from './handover';
@@ -42,26 +42,40 @@ const comeBack = () =>
 		Object.assign(new Event('pageshow'), { persisted: true })
 	);
 
-beforeAll(async () => {
-	Object.defineProperty(navigator, 'serviceWorker', {
-		value: {
-			register: async () => registration,
-			ready: Promise.resolve(registration),
-			getRegistration: async () => registration,
-		},
-	});
+// The listeners of one page, so that each test has a page of its own.
+let page: AbortController;
+async function load() {
+	const add = window.addEventListener.bind(window);
+	vi.spyOn(window, 'addEventListener').mockImplementation(
+		(type: string, listener: unknown) =>
+			add(type, listener as EventListener, { signal: page.signal })
+	);
 	startHandover(reload);
+	vi.restoreAllMocks();
 	await settled();
-});
+}
+const workers = (value: unknown) =>
+	Object.defineProperty(navigator, 'serviceWorker', {
+		value,
+		configurable: true,
+	});
+
 beforeEach(async () => {
-	store.status = 'locked';
-	await nextTick();
-	store.status = 'unlocked';
-	await nextTick();
-	await settled();
+	workers({
+		register: async () => registration,
+		ready: Promise.resolve(registration),
+		getRegistration: async () => registration,
+	});
+	page = new AbortController();
+	kept.clear();
+	sessionStorage.clear();
+	exportKey.mockImplementation(async () => new Uint8Array([1, 2, 3]));
 	store.unlockWithKey.mockClear();
 	reload.mockClear();
+	store.status = 'unlocked';
+	await load();
 });
+afterEach(() => page.abort());
 
 test('the next page opens with the key the last one left, once', async () => {
 	leave();
@@ -72,7 +86,7 @@ test('the next page opens with the key the last one left, once', async () => {
 	expect(store.unlockWithKey).toHaveBeenCalledOnce();
 });
 
-test('an open page brought back from the cache starts again and opens with the key it left', async () => {
+test('a page brought back from the cache starts again and opens with the key it left', async () => {
 	leave();
 	comeBack();
 	expect(reload).toHaveBeenCalledOnce();
@@ -83,7 +97,7 @@ test('an open page brought back from the cache starts again and opens with the k
 	expect(kept.size).toBe(0);
 });
 
-test('an open page brought back after a later page was locked opens nothing', async () => {
+test('a page brought back after a later page was locked opens nothing', async () => {
 	leave();
 	// The later page of the tab took the key and was locked: it left none.
 	await resume();
@@ -91,18 +105,30 @@ test('an open page brought back after a later page was locked opens nothing', as
 	comeBack();
 	expect(reload).toHaveBeenCalledOnce();
 	leave();
-	await resume();
 	expect(kept.size).toBe(0);
+	await resume();
 	expect(store.unlockWithKey).not.toHaveBeenCalled();
 });
 
-test('a locked page brought back from the cache drops the key a later page left', async () => {
+test('nor does one whose key arrives only after it was brought back', async () => {
+	page.abort();
+	page = new AbortController();
+	let answer!: (key: Uint8Array) => void;
+	exportKey.mockImplementation(() => new Promise((done) => (answer = done)));
+	await load();
 	leave();
-	store.status = 'locked';
-	await nextTick();
 	comeBack();
-	await vi.waitFor(() => expect(kept.size).toBe(0));
-	expect(reload).not.toHaveBeenCalled();
-	await resume();
-	expect(store.unlockWithKey).not.toHaveBeenCalled();
+	answer(new Uint8Array([1, 2, 3]));
+	await settled();
+	leave();
+	expect(kept.size).toBe(0);
+});
+
+test('without service workers a page brought back starts again too', async () => {
+	page.abort();
+	page = new AbortController();
+	delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+	await load();
+	comeBack();
+	expect(reload).toHaveBeenCalledOnce();
 });

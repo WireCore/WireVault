@@ -542,7 +542,7 @@ A vault rotation carries the tree to the new key, see
 - they show nested collections as one flat list; a rename there keeps the
   parent, a delete leaves the collections below in place, at the top level.
 
-Update the desktop apps together with the server.
+Update the desktop and phone apps together with the server.
 
 ### The former personal folders
 
@@ -770,9 +770,9 @@ asks for them with a random name from `sessionStorage`, checks the key against
 the account's public key, proves possession and starts a new idle time.
 
 - The key is never written to storage by the app; only the random name is.
-- A locked or signed-out page hands over nothing. An open page the browser
-  brings back from its back/forward cache loads again without handing its key
-  over, so a lock in a later page of the tab holds.
+- A locked or signed-out page hands over nothing. A page the browser brings
+  back from its back/forward cache loads again without handing its key over, so
+  a lock in a later page of the tab holds.
 - For those 10 seconds the vault can be opened without the master password by
   reopening the closed tab in the same browser profile, as long as its session
   is valid. A new tab does not have the name.
