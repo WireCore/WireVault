@@ -592,7 +592,7 @@ test('without a provisioner the warning and the create button show', async () =>
 	org.getProvisioner.mockResolvedValue(null);
 	const { wrapper } = await mountIt(ProvisionerSettings, { orgId: 'o1' });
 	expect(wrapper.text()).toContain(en.orgs.provisioner.hint);
-	expect(de.orgs.provisioner.hint).toContain('technisch auf die Vaults');
+	expect(de.orgs.provisioner.hint).toContain('technisch auf die Tresore');
 	expect(wrapper.find('[data-testid=provisioner-create]').text()).toBe(
 		en.orgs.provisioner.create
 	);

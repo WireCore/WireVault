@@ -439,7 +439,7 @@ test('waiting edits show as "n Änderungen warten" with a count and a list; "Jet
 	items.pending = [{ ...waiting, error: 'KEY_ROTATED' } as never];
 	await flushPromises();
 	expect(text()).toContain(
-		'Der Vault-Schlüssel wurde inzwischen erneuert – diese Änderung kann nicht mehr gesendet werden.'
+		'Der Tresor-Schlüssel wurde inzwischen erneuert – diese Änderung kann nicht mehr gesendet werden.'
 	);
 	expect(text()).not.toContain('Der Server hat die Änderung abgelehnt.');
 	items.pending = [];

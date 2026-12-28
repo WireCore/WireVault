@@ -135,7 +135,7 @@
 		},
 		"untitled": "Eintrag",
 		"failed": "Der Server hat die Änderung abgelehnt.",
-		"keyRotated": "Der Vault-Schlüssel wurde inzwischen erneuert – diese Änderung kann nicht mehr gesendet werden.",
+		"keyRotated": "Der Tresor-Schlüssel wurde inzwischen erneuert – diese Änderung kann nicht mehr gesendet werden.",
 		"drop": "Verwerfen",
 		"retryable": "Der Server hat die Änderung gerade nicht angenommen.",
 		"retry": "Erneut versuchen",

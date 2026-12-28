@@ -26,6 +26,7 @@ All notable changes to WireVault are documented here. The format follows
 
 ### Changed
 
+- The German texts and mails say "Tresor" everywhere, no longer "Vault".
 - Folders belong to a vault now, no longer to a person. The web and the desktop
   app convert your old folders by themselves after unlocking: for entries of your
   private vaults they become folders of that vault, for entries of shared vaults
