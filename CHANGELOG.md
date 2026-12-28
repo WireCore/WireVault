@@ -13,10 +13,32 @@ All notable changes to WireVault are documented here. The format follows
   desktop app. The last 20 values stay in memory until the vault locks.
 - Vaults can have a picture. It is encrypted with the key of the vault.
 - The account picture from WireCloud is shown instead of the initials.
-- The sidebar explains collections and folders behind an info button.
+- Folders in vaults, with subfolders. Everyone with access to a vault sees the
+  same folders, and everyone who may write in it can change them. In the web and
+  the desktop app the sidebar shows them under their vault. The "more" menu above
+  the list creates, renames, moves and deletes them. Entries are dragged onto a
+  vault, a folder or a collection, or sorted from the entry itself.
+- Collections can contain collections.
+- The phone app creates, renames, moves and deletes folders and collections, and
+  puts entries into them.
+- The sidebar shows how many entries a vault, a folder and a collection have. Info
+  buttons explain what folders and collections are.
 
 ### Changed
 
+- Folders belong to a vault now, no longer to a person. The web and the desktop
+  app convert your old folders by themselves after unlocking: for entries of your
+  private vaults they become folders of that vault, for entries of shared vaults
+  personal collections, so nobody else sees their names. With many entries this
+  takes a few minutes and goes on after the next unlock if it was interrupted.
+- Update the desktop apps together with the server. Older versions cannot create
+  folders, do not show the new ones, and cannot renew the key of a vault that has
+  folders.
+- An emergency contact with access to view can also read the folder names of your
+  private vaults.
+- The export contains all folders of the chosen vaults, and an import creates its
+  folders in the target vault. Collections are not part of the export, so neither
+  are old folders for entries of shared vaults, once they became collections.
 - The search sits in the middle of the header, with the button for a new entry
   in it. The list of entries has icons for search, sorting and the filter by
   type, which moved there from the sidebar and works within a vault or folder.

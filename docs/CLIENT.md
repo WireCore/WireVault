@@ -29,6 +29,7 @@ core.
 - [Proof of possession](#proof-of-possession)
 - [Vaults and grants](#vaults-and-grants)
 - [Items (format v1)](#items-format-v1)
+- [Folders of a vault](#folders-of-a-vault)
 - [Personal data (`user_data_key`)](#personal-data-user_data_key)
 - [Sync](#sync)
 - [Merging](#merging)
@@ -128,16 +129,17 @@ X25519(recipient_private, sender_public)`.
 Format: `domain || 0x00 || for each field: u32 big-endian length || bytes`.
 Numbers (`key_id`, versions) are u32 big-endian, 4 bytes, as a field.
 
-| Domain                    | Fields                                                                           | Used for                                        |
-| ------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `wirevault/user-key/v1`   | `user_id` (UTF-8), `key_id` (u32), `kind` (`password` or `recovery_code`, UTF-8) | the wraps of the account's private key          |
-| `wirevault/vault-key/v1`  | `vault_id`, `vault_key_version` (u32)                                            | X25519 wrap of the vault key in `VaultGrant`    |
-| `wirevault/vault-name/v1` | `vault_id`, `vault_key_version` (u32)                                            | vault name, sealed with the vault key           |
-| `wirevault/vault-icon/v1` | `vault_id`, `vault_key_version` (u32)                                            | vault picture, sealed with the vault key        |
-| `wirevault/item-key/v1`   | `vault_id`, `vault_key_version` (u32)                                            | item key, sealed with the vault key             |
-| `wirevault/item-blob/v1`  | `item_id`, `item_key_version` (u32), `schema_version` (u32)                      | item content, sealed with the item key          |
-| `wirevault/folder/v1`     | `user_id`, `folder_id`                                                           | folder name, sealed with the `user_data_key`    |
-| `wirevault/item-meta/v1`  | `user_id`, `item_id`                                                             | `ItemUserMeta`, sealed with the `user_data_key` |
+| Domain                       | Fields                                                                           | Used for                                                                                                                                |
+| ---------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `wirevault/user-key/v1`      | `user_id` (UTF-8), `key_id` (u32), `kind` (`password` or `recovery_code`, UTF-8) | the wraps of the account's private key                                                                                                  |
+| `wirevault/vault-key/v1`     | `vault_id`, `vault_key_version` (u32)                                            | X25519 wrap of the vault key in `VaultGrant`                                                                                            |
+| `wirevault/vault-name/v1`    | `vault_id`, `vault_key_version` (u32)                                            | vault name, sealed with the vault key                                                                                                   |
+| `wirevault/vault-icon/v1`    | `vault_id`, `vault_key_version` (u32)                                            | vault picture, sealed with the vault key                                                                                                |
+| `wirevault/vault-folders/v1` | `vault_id`, `vault_key_version` (u32)                                            | folder tree of a vault, sealed with the vault key                                                                                       |
+| `wirevault/item-key/v1`      | `vault_id`, `vault_key_version` (u32)                                            | item key, sealed with the vault key                                                                                                     |
+| `wirevault/item-blob/v1`     | `item_id`, `item_key_version` (u32), `schema_version` (u32)                      | item content, sealed with the item key                                                                                                  |
+| `wirevault/folder/v1`        | `user_id`, `folder_id`                                                           | name of a [former personal folder](#the-former-personal-folders), sealed with the `user_data_key`; only read and re-sealed, no new ones |
+| `wirevault/item-meta/v1`     | `user_id`, `item_id`                                                             | `ItemUserMeta`, sealed with the `user_data_key`                                                                                         |
 
 `wirevault/extension-unlock/v1` with `origin` (the server origin), `user_id`
 and the extension's request `nonce` (32 bytes) binds the account key the
@@ -156,7 +158,7 @@ Binding `user_id`, `key_id` and `kind` means a wrap moved to another account,
 another key generation or another kind does not open. `key_id` is the
 generation of the account key: `1` until the first switch (see
 [Account recovery and key changes (2c)](#account-recovery-and-key-changes-2c)).
-The same holds for the vault domains: a key, blob, name or folder moved to
+The same holds for the vault domains: a key, blob, name or folder tree moved to
 another vault, item or user does not open (`Decrypt`). The revision is **not**
 part of any AAD (see [Known limitations](#known-limitations)).
 
@@ -248,7 +250,7 @@ item key  ──▶ opens the item content                  (envelope, AAD item-
   AAD `vault-icon/v1`) is a `data:` URL of a small WebP, PNG or JPEG image (at
   most 16 000 characters), sealed like the name; `null` means none. A client
   shows nothing else than such a URL (`isImageData`): another member may have
-  sealed any text.
+  sealed any text. A vault can also have a [folder tree](#folders-of-a-vault).
 - A **`VaultGrant`** carries the vault key wrapped for one user
   (`wv1.x25519-xc20p`, AAD `vault-key/v1`), a role (`read`, `write`, `manage`)
   and `keyVersion`. The schema also has `granteeType` and `state` so that team
@@ -261,7 +263,7 @@ item key  ──▶ opens the item content                  (envelope, AAD item-
   several vaults.
 - Without an active grant a vault and its items do not exist for the caller:
   `404 VA-NF`, never `403`. A role that is too weak for a vault the caller
-  can see is `403 A-NATR`. Writing items needs `write` or `manage`; renaming
+  can see is `403 A-NATR`. Writing items and folders needs `write` or `manage`; renaming
   and deleting the vault needs `manage`.
 - A vault can only be deleted when every item is purged (`409 VA-NE`).
   Creating a vault with a taken id is `409 VA-EX`.
@@ -401,8 +403,8 @@ default, `rsa3072`, `rsa4096`, `ecdsa256`, `ecdsa384`, `ecdsa521`; error
 **Trash and tombstones.** `POST /items/:id/trash` sets `deletedAt`,
 `POST /items/:id/restore` clears it. Deleting for good
 (`DELETE /items/:id`) works only from the trash (`409 IT-TR` otherwise): it sets
-`data` and `itemKey` to `null`, sets `purgedAt`, deletes the history and the
-item's `ItemUserMeta` rows. The row stays as a **tombstone** so that other
+`data` and `itemKey` to `null`, sets `purgedAt`, deletes the history, the
+item's `ItemUserMeta` rows and its `ItemOrgMeta`. The row stays as a **tombstone** so that other
 clients learn about the deletion. The trash is never emptied automatically.
 
 **Moving an item.** `POST /items/:id/move` `{ vaultId, itemKey,
@@ -435,8 +437,14 @@ SN-QUOTA` if it is full) and the item's grants are deleted, since they
   private vaults of one owner. The readers of the source vault held the item
   key, as on a revoke; the next client with `manage` on the target vault
   rotates this item (and re-wraps the remaining grants).
-- A new org drops the item's org collection assignment (`ItemOrgMeta`); the
-  caller's own meta (folder, tags, favourite) stays.
+- A new storage owner drops the item's `ItemOrgMeta` (its folder and org
+  collections). With the same owner the row stays, and the client sets its
+  `folderId` for the new vault. The caller's own meta (tags, favourite, own
+  collections) stays in both cases.
+- The target folder is a second write after the move
+  (`PUT /items/:id/org-meta`). If only that one fails, the item is in the new
+  vault without the folder: `MOVE_PLACE_FAILED` in our clients, where the same
+  call again only places it.
 - Each move is audited (`item.move` with item id and both vault ids) in
   every org involved. The revision goes up; other clients see the new
   `vaultId` in the next sync.
@@ -448,10 +456,131 @@ returns `[{ revision, itemKeyVersion, schemaVersion, data, createdAt }]`.
 Restoring a version means: open it, write it as the new current version (the
 current one goes into the history).
 
+## Folders of a vault
+
+Folders divide up one vault, private or shared, and can be nested. Everyone who
+reads the vault sees the same folders. They carry no rights.
+
+### The folder tree
+
+All folders of a vault are **one sealed text** in `Vault.folders`: JSON, sealed
+with the vault key (AAD `vault-folders/v1`):
+
+```json
+{
+	"folders": [
+		{ "id": "<uuid>", "parentId": null, "name": "Network" },
+		{ "id": "<uuid>", "parentId": "<uuid>", "name": "Firewalls" }
+	]
+}
+```
+
+- **Limits**, checked by the core when it seals and opens a tree
+  (`sealVaultFolders`, `openVaultFolders`): at most 1000 folders; ids unique;
+  `id` and a `parentId` of 1 to 64 characters; `name` 1 to 200 characters
+  (`ITEM_INVALID` otherwise). Sealed at most 384 KiB (393 216 characters,
+  `ITEM_TOO_LARGE`; the server refuses more with `400 V-IP`). Our clients use a
+  UUIDv7 as id.
+- **Unknown keys** of the tree and of each folder are kept: a client writes back
+  what it read, with its own change in it.
+- **Checked by the clients only**, and only for folders a change creates or
+  moves: at most 20 levels (`FOLDER_TOO_DEEP`), and never into itself or a
+  folder below it (`FOLDER_CYCLE`). What someone else wrote does not block other
+  changes.
+- **Reading a broken tree:** a parent that is not in the list counts as the top
+  level. A circle ends at its first repeat; its folders are shown at the top
+  level.
+- **Deleting** a folder removes it and all folders below it from the tree. It
+  never deletes items: they keep their `folderId` and show at the top level of
+  the vault, as for any folder that does not exist.
+- A chosen folder shows the items of the folders below it too.
+
+### Changing the tree
+
+`PUT /api/v1/vaults/:id/folders` `{ data, keyVersion }` replaces the whole tree.
+
+- It needs `write` on the vault. A data vault has no folders (`403 DV-OP`), a
+  vault suspended by WireCloud refuses (`409 WC-SUS`).
+- `If-Match` is the revision of the **tree**, `foldersRevision`: 0 while there
+  never was one, up by one with each write. The vault's own `revision` stays. A
+  stale one is `409 S-CF` with `current: { data, revision }` (`data` may be
+  `null`). The client opens that tree, applies the same change to it and sends
+  once more, so two people who change different folders both succeed.
+- `keyVersion` must be the vault's current one, else `409 RO-VER` (checked
+  first): reload and try again.
+- A tree that does not open is never overwritten (`FOLDERS_UNREADABLE`): its
+  items show at the top level, the folders cannot be changed on that client.
+- A change is not audited, like a rename of the vault.
+
+### The folder of an item
+
+It is `folderId` in the item's [`ItemOrgMeta`](#itemorgmeta), sealed with the
+item key, for items of private and shared vaults alike. It is not in the item:
+moving an item to another folder makes no version in the history and leaves
+`editedAt` alone. The server sees that an item has such a row, not what is in it.
+
+- An item without the row, with `folderId: null`, or with the id of a folder its
+  vault does not have is at the top level.
+- An item shared through an item grant has no folder for the person it is shared
+  with: they do not get the row.
+- Folders and places need the server: they never wait in an offline queue
+  (`ORGANIZE_OFFLINE`).
+
+### Rotation and older clients
+
+A vault rotation carries the tree to the new key, see
+[Rotation](#rotation). Clients before folders in vaults (up to
+0.1.0-rc.3) keep working with the items, but:
+
+- they show no folders of a vault and can no longer create, rename or move a
+  personal folder (those routes are gone, `404 NF`); an import of a file with
+  folders stops before it saves anything;
+- they cannot rotate a vault that has a tree: `409 RO-FOLD`, nothing changes
+  (a rotation by such a client drops the picture of a vault without a tree);
+- when they change the org collections of an item, they write its `ItemOrgMeta`
+  without `folderId`: the item falls back to the top level of its vault;
+- they show nested collections as one flat list; a rename there keeps the
+  parent, a delete leaves the collections below in place, at the top level.
+
+Update the desktop apps together with the server.
+
+### The former personal folders
+
+Until 0.1.0-rc.3 folders belonged to a user, not to a vault: one row per folder
+with its sealed name, and `folderId` in the user's `ItemUserMeta`. The server
+cannot convert them, it sees only ciphertext. The web and the desktop app do it
+(`packages/client/src/lib/convertFolders.ts`) after every load of the open
+vault until nothing is left; the phone app and the extension do not.
+
+- **An item of a private vault:** its folder, with the folders above it, is made
+  in that vault under the **same ids**, and the item is put into it.
+- **An item of a vault of an organisation:** its folder, with those above it,
+  becomes a **personal collection** of the user under the same id, and the item
+  is assigned to it. Personal folder names so stay hidden from the other
+  members. A name is cut to 100 characters, the limit of a collection.
+- An item that already has a folder in its vault keeps it. A collection the user
+  has deleted since is not made again.
+- After the assignment `folderId` in `ItemUserMeta` is set to `null`. An empty
+  folder goes to the first private vault. At last the old folder is deleted
+  (`DELETE /api/v1/folders/:id`), only once it and all folders below it have
+  their new place and no item points to them.
+- Each step can be repeated, so a run may stop anywhere and two devices may run
+  at once. After 100 steps it waits 30 seconds, to leave room below the rate
+  limit; many items take minutes.
+
+**Left as it is** and tried again after the next load: items that wait in the
+offline queue, items that do not open or lie in a locked private vault, and
+everything for a private vault that rotates, is suspended, cannot be written or
+whose tree does not open. A folder that breaks a limit of the vault (20 levels, 1000 folders, the size) stays unconverted for
+good unless room is made. While an old folder or a meta does not open, or a
+private vault is locked, no old folder is deleted. The clients do not show
+unconverted folders any more; the [export](#export-format-v1-1c) still contains
+those its items use.
+
 ## Personal data (`user_data_key`)
 
-Folders and per-user item metadata belong to one user, not to a vault, so they
-are not sealed with a vault key:
+Per-user item metadata belongs to one user, not to a vault, so it is not
+sealed with a vault key:
 
 ```
 user_data_key = HKDF-SHA256(ikm = user_private, salt = empty,
@@ -462,18 +591,17 @@ It is symmetric and **derived, not stored**: accounts from 1a need no
 migration and nothing more is wrapped. Since 2c a switch of the account key
 keeps the data key by sealing it under the new key (`dataKeyWrap`, see
 [Account recovery and key changes (2c)](#account-recovery-and-key-changes-2c));
-`dataKeyWrap: null` means derived as above. It seals folder names (AAD
-`folder/v1`) and `ItemUserMeta` (AAD `item-meta/v1`).
+`dataKeyWrap: null` means derived as above. It seals `ItemUserMeta` (AAD
+`item-meta/v1`) and the names of the
+[former personal folders](#the-former-personal-folders) (AAD `folder/v1`).
 
-- **Folder**: `{ id, parentId, name (sealed), revision, deletedAt }`, nested,
-  per user. Deleting a folder marks it and all its subfolders deleted; items
-  keep their meta and show without a folder. A move into the folder itself or
-  one of its subfolders is `400 F-CY`.
 - **`ItemUserMeta`**: per user and item, sealed JSON
   `{ folderId, tags, favorite, lastUsedAt, collections }` (at most 4096
   characters sealed; `collections` since 2d, see
-  [Collections](#collections)). **Tags are plain strings in this meta** (there
-  is no tag table); renaming a tag rewrites the metas of the affected items.
+  [Collections](#collections)). `folderId` is the item's former personal
+  folder: clients write `null` for new items and otherwise only clear it. The
+  folder of an item is in its [`ItemOrgMeta`](#itemorgmeta). **Tags are plain
+  strings in this meta** (there is no tag table); renaming a tag rewrites the metas of the affected items.
   Other vault members see nothing of it, and the item's own revision does not
   change. `PUT
 /items/:id/meta` without `If-Match` creates the row (only while none exists),
@@ -482,15 +610,21 @@ keeps the data key by sealing it under the new key (`dataKeyWrap`, see
 ## Sync
 
 `GET /api/v1/sync` returns everything the user can see in one answer:
-`{ vaults, items, folders, metas, orgs }` (`orgs` and the extra vault fields:
-[Organisations (2a)](#organisations-2a)). There is no delta sync in 1b
+`{ image, vaults, items, folders, metas, orgMetas, shared, orgs }` (`orgs` and the
+extra vault fields: [Organisations (2a)](#organisations-2a); `orgMetas`:
+[`ItemOrgMeta`](#itemorgmeta); `shared`:
+[Files, Send, sharing and emergency access (6)](#files-send-sharing-and-emergency-access-6)). There is no delta sync in 1b
 (`?since=` comes with the desktop app); the web app keeps nothing offline.
 
-- `vaults[]`: `{ id, name, keyVersion, revision, role, grant: { envelope,
-keyVersion }, travelSafe, approvalRequired }`.
+- `vaults[]`: `{ id, name, icon, folders, foldersRevision, keyVersion, revision,
+role, grant: { envelope, keyVersion }, travelSafe, approvalRequired }`.
+  `folders` is the sealed [folder tree](#folders-of-a-vault) or `null`. Notice a
+  new tree by `foldersRevision`, not by `revision`; a rotation re-seals it at the
+  same `foldersRevision` under a new `keyVersion`.
 - `items[]`: the item row (`data` and `itemKey` are `null` for a tombstone)
   with its `attachments` (phase 6, [Attachment routes](#attachment-routes)).
-- `folders[]`: `{ id, parentId, name, revision, deletedAt }`.
+- `folders[]`: `{ id, parentId, name, revision, deletedAt }`, the caller's
+  [former personal folders](#the-former-personal-folders).
 - `metas[]`: `{ itemId, data, revision }`.
 
 **Revisions.** They start at 1 and count up with every change. Every change
@@ -807,6 +941,17 @@ holds **everything**, including trash and history):
 }
 ```
 
+**Folders in the file:** all folders of the chosen vaults, also empty ones, each
+with a new id (two vaults can hold the same one). The file does not say which
+vault a folder or item came from. An item without a folder in its vault keeps its
+[former personal folder](#the-former-personal-folders) while that is not
+converted; of those folders only the ones in use and their parents are written.
+Folders more than 100 levels deep are folded into the 100th, else the file would
+not open again. If a vault's folders cannot be read, its items are exported
+without a folder and the web app says so. **Collections are not in the file**,
+so the sorting of items from shared vaults that went into personal collections
+is not either.
+
 Every item, also those in `history`, must be a valid item v1 (`EXPORT_INVALID`
 otherwise). A foreign integer above 2^53 in the `extra` keys of an item makes
 the call fail (`EXPORT_INVALID` on opening, `IMPORT_FORMAT` through the import
@@ -954,12 +1099,17 @@ of the call: `IMPORT_FORMAT` (also with the line for CSV), `IMPORT_ENCODING`,
 `IMPORT_UNSUPPORTED`, `IMPORT_TOO_LARGE`, `KDF_PARAMS`, `KDF_FAILED`,
 `DECRYPT_FAILED`, `EXPORT_INVALID`.
 
-**Folders.** The import rebuilds folders from their name paths, not from
-ids. Re-importing an own WireVault export therefore turns a folder name that
-contains `/` into nested folders, merges siblings of the same name (also with
-folders already in the vault) and trims blank space around names (an empty
-name level is dropped). No item is lost: each lands in the folder its path
-names, or at the top level.
+**Folders.** The import makes the folders in the **target vault**, from their
+name paths, not from ids, in one change of its
+[folder tree](#folders-of-a-vault) before it saves any item. A folder of the
+vault with exactly the same path is used again. Re-importing an own WireVault
+export therefore turns a folder name that contains `/` into nested folders,
+merges folders of the same path (also those of two exported vaults) and trims
+blank space around names (an empty name level is dropped). What does not fit into
+the vault (more than 1000 folders with those already there, deeper than 20
+levels) falls back to the nearest folder above that exists, with the warning
+`FOLDER_TRUNCATED`. No item is lost. If the folders cannot be saved, the import
+stops and nothing is imported. The folder goes with each item as `orgMeta`.
 
 **Saving.** The client seals each item with a fresh item key and sends batches
 of at most 100 items and 6 MiB to the import route. A batch is one
@@ -994,9 +1144,12 @@ See the table in [Vaults, items, folders, sync](#vaults-items-folders-sync).
 
 - `POST /api/v1/vaults/:id/items/import` takes `{ items: [...] }`, at most 100
   entries (body limit 8 MiB). An entry is `{ id, itemKey, itemKeyVersion,
-vaultKeyVersion, schemaVersion, data, trashed?, meta?, history? }`; `history`
+vaultKeyVersion, schemaVersion, data, trashed?, meta?, orgMeta?, history? }`; `history`
   is up to 100 `{ data, schemaVersion, itemKeyVersion }` (oldest first), `meta`
-  the sealed per-user meta (tags, favorite, folder; at most 4096 characters).
+  the sealed per-user meta (tags, favorite; at most 4096 characters), `orgMeta`
+  `{ data, itemKeyVersion }` the sealed [`ItemOrgMeta`](#itemorgmeta) with the
+  folder (`400 V-IP` for another key version than the entry's, `400 IOM-ORG` in
+  a data vault).
   The revision becomes the number of history entries plus one. All entries are
   written in **one transaction**: `409 IT-EX` if one id exists, `404 VA-NF`,
   `403 A-NATR`; `201 { imported }`. Needs write access to the vault.
@@ -1007,8 +1160,6 @@ createdAt }], next }` for the history of the vault's live items, ordered by
   revision). `next` is the cursor for `after`, `null` at the end. It pages by
   id and is **not a snapshot**: rows written during the paging may or may not
   show up.
-- Folder create, move and remove are serialized **per user** (a lock on the
-  user row), which also makes the cycle check (`F-CY`) atomic.
 
 ## Organisations (2a)
 
@@ -1409,14 +1560,15 @@ them until the rotation is done.
 | Method | Path                            | Who    | Body                                                                                                       | Success                                    |
 | ------ | ------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
 | GET    | `/vaults/:id/rotation`          | manage | none                                                                                                       | `200` see below                            |
-| POST   | `/vaults/:id/rotation`          | manage | `{ fromVersion, toVersion, name?, icon?, link?, grants? }`                                                 | `204`                                      |
+| POST   | `/vaults/:id/rotation`          | manage | `{ fromVersion, toVersion, name?, icon?, folders?, link?, grants? }` (body limit 2 MiB)                    | `204`                                      |
 | GET    | `/vaults/:id/rotation/items`    | write  | query `limit` (50), `after`                                                                                | `200` the pending items with their history |
 | POST   | `/vaults/:id/rotation/items`    | write  | `{ items: [{ id, revision, vaultKeyVersion, itemKey?, itemKeyVersion?, data?, history?, attachments? }] }` | `200 { conflicts, remaining }`             |
 | PUT    | `/vaults/:id/rotation/grants`   | manage | `{ toVersion, grants }`                                                                                    | `204`                                      |
 | POST   | `/vaults/:id/rotation/complete` | manage | `{ toVersion }`                                                                                            | `204`                                      |
 
 `GET /vaults/:id/rotation` answers `{ fromVersion, toVersion, rotating: null |
-{ by, heartbeatAt, link }, keyStale, name, recipients: [{ granteeType,
+{ by, heartbeatAt, link }, keyStale, name, icon, folders, foldersRevision,
+recipients: [{ granteeType,
 granteeId, role, publicKey, keyId }], remaining }`: one recipient per grantee
 with an active grant, with that grantee's current key (membership key, team key,
 org key; the org only while D36 is on). `409 RO-ORD` if the team key or org key
@@ -1426,11 +1578,13 @@ Order of a fresh rotation:
 
 1. `GET`; verify every recipient's public key (below).
 2. New vault key; wrap it to every recipient with `vault-key/v1` at `toVersion`;
-   seal the name under it; seal the **link** (below).
+   seal the name and the picture under it; re-seal the folder tree (below);
+   seal the **link** (below).
 3. `POST rotation`: the server checks `fromVersion` is the current version
    (`409 RO-VER`), that `grants` are exactly the recipients (`409 RO-SET`) with
    the right `keyId` each (`409 RO-VER`), creates the grants at `toVersion`,
-   sets the name, `keyVersion = toVersion`, `keyStale = false` (the new key
+   sets the name, the picture (none sent: it is gone) and the folder tree,
+   `keyVersion = toVersion`, `keyStale = false` (the new key
    covers every loss so far) and stores the link. Old grants stay.
 4. Batches of at most 50 items (one page of `rotation/items`) and 3.75 MiB of
    entries as sent (JSON; an item of up to 3.5 MiB goes alone): for each item
@@ -1467,6 +1621,20 @@ a key of its own, as only someone who held the old key can make a link.
 A grantee added during a rotation has only a `toVersion` grant, so cannot open
 the link and cannot write until the rotation completes.
 
+**The folder tree.** While the vault has one, `POST rotation` must carry it:
+`folders: { data, revision }` with the tree under the new key and the
+`foldersRevision` that was read. The core moves it unread (`resealVaultFolders`),
+so a tree a later client wrote with other limits or keys comes along whole. It
+keeps its revision. Only a tree that does not decrypt is given up, with
+`folders: { dropped: true, revision }`: the server deletes it, counts the
+revision up and records the audit event `vault.folders.drop` (target the vault,
+`data: { vaultId, reason: "unreadable" }`); the items stay, at the top level.
+Exactly one of `data` and `dropped` (`400 V-IP`). Without `folders` although a
+tree is stored, with one although none is, or with another revision:
+`409 RO-FOLD`, and nothing has changed. The client then reads the rotation again
+and starts it once more. A client that does not know folders therefore cannot
+rotate such a vault and lose them. A resume or takeover needs no tree.
+
 **While a vault rotates**
 
 - `PUT /items/:id` of an item not yet moved to the new version, or with a
@@ -1482,7 +1650,7 @@ the link and cannot write until the rotation completes.
   renews `rotationHeartbeatAt` with each of its batches; other clients' batches
   do not. Another `manage` client gets `409 RO-RUN { by, heartbeatAt }` while
   the heartbeat is younger than **10 minutes**; after that `POST rotation` with
-  the same versions **takes over** (`name`, `link` and `grants` are ignored),
+  the same versions **takes over** (`name`, `icon`, `folders`, `link` and `grants` are ignored),
   then `PUT rotation/grants` and the batches continue with the link from the
   sync.
 - An item with its history over **3.5 MiB** cannot be rotated in a batch: the
@@ -1575,26 +1743,27 @@ while D36 is on (`400 V-IP` otherwise); a taken id is `409 T-EX`. The key
 requests of 2a are extended with the kinds above. Audit actions added:
 `team.create`, `team.update`, `team.delete`, `team.member.add`,
 `team.member.remove`, `team.keys.create`, `team.keys.drop`, `teamkey.grant`,
-`teamkey.rotate`, `vault.rotate`, `vault.exposure.clear`, `orgkey.rotate`,
-`member.role.revert`.
+`teamkey.rotate`, `vault.rotate`, `vault.folders.drop`, `vault.exposure.clear`,
+`orgkey.rotate`, `member.role.revert`.
 
 ### Errors (2b)
 
-| Code     | HTTP | Meaning                                                                                                                          |
-| -------- | ---- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `T-NF`   | 404  | No such team, or the caller is not in its org (or not in the team)                                                               |
-| `T-ALL`  | 409  | The all-members team cannot be changed                                                                                           |
-| `T-VG`   | 409  | The team still has vault grants                                                                                                  |
-| `T-KE`   | 409  | The team key exists already                                                                                                      |
-| `T-EX`   | 409  | A team with this id exists already                                                                                               |
-| `T-NK`   | 409  | The team has no key (yet)                                                                                                        |
-| `T-LK`   | 409  | The change would leave a team without a holder of its key (`teamIds` where it names several)                                     |
-| `T-MEM`  | 409  | The member is not in this org                                                                                                    |
-| `RO-RUN` | 409  | Another client rotates and its heartbeat is younger than 10 minutes (`by`, `heartbeatAt`)                                        |
-| `RO-INC` | 409  | The rotation is not complete: items remain (`remaining`)                                                                         |
-| `RO-SET` | 409  | The recipient set changed or is not exactly the one sent                                                                         |
-| `RO-ORD` | 409  | A key above must be rotated first (team key, org key), or a wrap would go to a stale key                                         |
-| `RO-VER` | 409  | The version or key id is not the current one, an item is not on the new version, or a wrap to the org carries another `orgKeyId` |
+| Code      | HTTP | Meaning                                                                                                                          |
+| --------- | ---- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `T-NF`    | 404  | No such team, or the caller is not in its org (or not in the team)                                                               |
+| `T-ALL`   | 409  | The all-members team cannot be changed                                                                                           |
+| `T-VG`    | 409  | The team still has vault grants                                                                                                  |
+| `T-KE`    | 409  | The team key exists already                                                                                                      |
+| `T-EX`    | 409  | A team with this id exists already                                                                                               |
+| `T-NK`    | 409  | The team has no key (yet)                                                                                                        |
+| `T-LK`    | 409  | The change would leave a team without a holder of its key (`teamIds` where it names several)                                     |
+| `T-MEM`   | 409  | The member is not in this org                                                                                                    |
+| `RO-RUN`  | 409  | Another client rotates and its heartbeat is younger than 10 minutes (`by`, `heartbeatAt`)                                        |
+| `RO-INC`  | 409  | The rotation is not complete: items remain (`remaining`)                                                                         |
+| `RO-SET`  | 409  | The recipient set changed or is not exactly the one sent                                                                         |
+| `RO-ORD`  | 409  | A key above must be rotated first (team key, org key), or a wrap would go to a stale key                                         |
+| `RO-VER`  | 409  | The version or key id is not the current one, an item is not on the new version, or a wrap to the org carries another `orgKeyId` |
+| `RO-FOLD` | 409  | The rotation does not carry the vault's folder tree, or not the stored revision of it: read it again                             |
 
 `A-OFF` also covers the plugin's changing team endpoints. Client-side errors of
 the rotation engine (raised before anything is sent, or shown after a failed
@@ -1636,7 +1805,7 @@ account key    ──▶ opens the sealed user data key                (dataKeyW
   Whoever opens the org key can open every recovery wrap, which is why
   recovery is only allowed while D36 is on (owners and admins see every org
   vault anyway).
-- The **user data key** (folders and metas, see
+- The **user data key** (metas and the former personal folders, see
   [Personal data](#personal-data-user_data_key)) is no longer always derived:
   `dataKeyWrap` `null` means derived as before, otherwise it is a 32-byte key
   sealed under the account key (below). A key switch so does not re-seal
@@ -1891,8 +2060,11 @@ is wrapped to it:
 
 - A private vault whose grant the active key does not open, and an org whose
   membership key it does not open, is **locked**, not tampered with, while a
-  sealed key exists. Folders and metas the active data key does not open are
-  left out (the item shows without folder and tags). Without a sealed key the
+  sealed key exists. Metas and [former personal
+  folders](#the-former-personal-folders) the active data key does not open are
+  left out (the item shows without tags, favourite and own collections). The
+  folders of a vault depend on its vault key only: they are locked with the
+  vault and come back with it. Without a sealed key the
   tamper warning stays as before.
 - A `sealed` entry with `keyId` >= the active one, or with the active public
   key, is ignored.
@@ -1913,7 +2085,7 @@ With the old master password or an old recovery code:
    own user grants and membership key wraps from `GET
 /api/v1/keys/me/envelopes` (`{ grants: [{ vaultId, keyVersion, envelope }],
 membershipKeys: [{ memberId, orgId, keyId, privateWrap }] }`, key proof),
-   folders and metas from the sync, the own Sends' `ownerMeta` and the
+   former personal folders and metas from the sync, the own Sends' `ownerMeta` and the
    requests' `privateKey` and `ownerMeta` from `GET /sends` and
    `GET /send-requests`. Re-wrap them to the active key, re-seal them with the
    active data key.
@@ -2247,7 +2419,8 @@ after exit" lists and the export; their items are records, not items.
   client skips it: an org data vault stays stale until an owner's or admin's
   client runs the rotation.
 - **Not allowed** on any data vault (`403 DV-OP`): renaming it
-  (`PATCH /vaults/:id`), clearing its exposure (`DELETE /vaults/:id/exposure`)
+  (`PATCH /vaults/:id`), a folder tree (`PUT /vaults/:id/folders`), clearing its
+  exposure (`DELETE /vaults/:id/exposure`)
   and deleting it, with one exception: the user deletes the own private data
   vault with `DELETE /vaults/:id?withItems=1` (the 2c path for a locked
   private vault, which also removes own types and collections). Deleting an
@@ -2262,7 +2435,7 @@ like an item (`schemaVersion` 1, AAD `wirevault/item-blob/v1`, at most
 `dataRecordToJson`); unknown keys of later clients are kept.
 
 ```json
-{ "kind": "collection", "name": "Kunde Müller" }
+{ "kind": "collection", "name": "Kunde Müller", "parentId": "<record id>" }
 ```
 
 ```json
@@ -2291,6 +2464,8 @@ like an item (`schemaVersion` 1, AAD `wirevault/item-blob/v1`, at most
 }
 ```
 
+- `parentId` (collections only): 1 to 64 characters, absent or `null` at the top
+  level; see [Collections](#collections).
 - `name` 1 to 100 characters; `icon` 1 to 32 characters of `[a-z0-9-]`; at
   most 20 sections and 100 fields in all; a field `label` 1 to 200 characters,
   a section `label` optional (`null`) or 1 to 200.
@@ -2356,20 +2531,40 @@ otherwise the type is unknown and the item shows with its own labels.
 
 - **Personal collections:** records of the own data vault. An item's own
   collections are the ids in `collections` of its `ItemUserMeta`
-  (`{ folderId, tags, favorite, lastUsedAt, collections }`). Any readable item
-  can go into one.
-- **Org collections:** records of the org data vault, created, renamed and
-  deleted by owners and admins. An item of one of the org's vaults belongs to
-  them through its **`ItemOrgMeta`**: one row per item, sealed JSON
-  `{ "collections": ["<record id>", …] }` (at most 4096 characters sealed),
-  readable by everyone who can read the item. Changing it needs `write` on the
-  item's vault.
+  (`{ folderId, tags, favorite, lastUsedAt, collections }`). Any item of a vault
+  the user reads can go into one; an item shared through an item grant cannot
+  (it has no meta of the recipient).
+- **Org collections:** records of the org data vault, created, renamed, moved
+  and deleted by owners and admins. An item of one of the org's vaults belongs to
+  them through its [`ItemOrgMeta`](#itemorgmeta), readable by everyone who
+  reads the vault. Changing it needs `write` on the item's vault.
+- **Nested:** `parentId` of the record is the id of the collection it lies in,
+  of the same data vault. The server knows nothing of it. A parent that does not
+  exist counts as the top level, and a circle ends at its first repeat. A client
+  refuses to move a collection into itself or one below it
+  (`COLLECTION_CYCLE`); there is no limit on the depth.
+- A chosen collection shows the items of those below it too.
+- **Deleting** a collection deletes those below it as well, the lowest first, so
+  that a failure on the way leaves none without its parent. Items stay.
+- Changes to collection records and org assignments need the server; they never
+  wait in an offline queue (`ORGANIZE_OFFLINE`).
 - A write keeps an id unless this client knows it is dead: a collection record
   in the trash, or a record of another scope (another data vault, or not a
   collection). Ids this client has not loaded are kept, since they may be
   newer than its last sync.
 
 #### `ItemOrgMeta`
+
+What everyone in the item's vault shares about it: its
+[folder](#folders-of-a-vault) and its org collections. One row per item of a
+private or shared vault, sealed JSON (at most 4096 characters sealed):
+
+```json
+{ "collections": ["<record id>"], "folderId": "<folder id>|null" }
+```
+
+`collections` is empty in a private vault. A client keeps unknown keys when it
+writes. An item without a row has neither folder nor org collections.
 
 Sealed with the **item key** (not with the all-members team key), so it moves
 with the item through every rotation:
@@ -2385,13 +2580,16 @@ with the item through every rotation:
 - `PUT /items/:id/org-meta` `{ data, itemKeyVersion }` with `If-Match`
   (without the header: no row may exist yet, revision 0, as for
   `PUT /items/:id/meta`). `itemKeyVersion` must be the item's current one
-  (`409 RO-VER`, checked under the org lock; reload and try again). A stale
-  revision is `409 S-CF` with the stored row in `current`; the client applies
-  its change on top of it. An item outside an org vault, or in a data vault,
-  is `400 IOM-ORG`. The item's own revision does not change. Answer
-  `{ revision }` with `ETag`.
+  (`409 RO-VER`, checked under the locks of a rotation; reload and try again). A
+  stale revision is `409 S-CF` with the stored row in `current`; the client
+  applies its change on top of it. It needs `write` on the vault. An item of a
+  data vault is `400 IOM-ORG`, one moved to another vault meanwhile
+  `404 IT-NF`, one in a suspended area `409 WC-SUS`. The item's own revision
+  does not change, and the server does not check whether the folder exists.
+  Answer `{ revision }` with `ETag`.
 - `GET /sync` returns `orgMetas: [{ itemId, data, itemKeyVersion, revision }]`
-  for the readable items.
+  for the items of the vaults the caller reads, not for items shared through an
+  item grant.
 - **Rotation:** a vault rotation carries each item's org meta, opened with the
   old item key and sealed with the new one, as `orgMeta: { data,
 itemKeyVersion, revision }` in `POST /vaults/:id/rotation/items` (pages of
@@ -2405,7 +2603,8 @@ itemKeyVersion, revision }` in `POST /vaults/:id/rotation/items` (pages of
   it), the server removes the row and records the audit event
   `item.orgmeta.drop` (target the item, `data: { vaultId, reason:
 "unreadable" }`). A client never writes over an org meta it cannot open: it
-  refuses to change that item's org collections (`ORG_META_UNREADABLE`).
+  refuses to change that item's folder and org collections
+  (`ORG_META_UNREADABLE`).
 
 ### Sessions
 
@@ -2439,21 +2638,21 @@ load.
 does not let a **member** pick that org's vaults for the encrypted or CSV
 export; owners and admins always can. An org vault whose org is missing
 from the sync counts as blocked. The export chooses vaults (all readable
-ones by default) and takes only the folders its items use. The block works in
+ones by default) and takes all their folders. The block works in
 the client only: the server cannot tell an export from reading. Moving an
 item out of the org is the exception: the server refuses it to members
 (`403 IT-EXP`, see [Moving an item](#items-format-v1)).
 
 ### Endpoints (2d)
 
-| Method | Path                  | Who                     | Body                                    | Success                    |
-| ------ | --------------------- | ----------------------- | --------------------------------------- | -------------------------- |
-| POST   | `/vaults`             | as before               | plus `data?: boolean`, `teamGrant?`     | `201` vault (`data`)       |
-| PUT    | `/items/:id/org-meta` | `write` on an org vault | `{ data, itemKeyVersion }`, `If-Match?` | `200 { revision }`, `ETag` |
-| PATCH  | `/orgs/:orgId/policy` | owner, admin (fresh)    | plus `exportAllowed?`                   | `204`                      |
-| GET    | `/sessions`           | own                     | none                                    | `200` sessions             |
-| DELETE | `/sessions/:id`       | own                     | none                                    | `204`                      |
-| DELETE | `/sessions`           | own                     | none                                    | `204`                      |
+| Method | Path                  | Who                  | Body                                    | Success                    |
+| ------ | --------------------- | -------------------- | --------------------------------------- | -------------------------- |
+| POST   | `/vaults`             | as before            | plus `data?: boolean`, `teamGrant?`     | `201` vault (`data`)       |
+| PUT    | `/items/:id/org-meta` | `write` on the vault | `{ data, itemKeyVersion }`, `If-Match?` | `200 { revision }`, `ETag` |
+| PATCH  | `/orgs/:orgId/policy` | owner, admin (fresh) | plus `exportAllowed?`                   | `204`                      |
+| GET    | `/sessions`           | own                  | none                                    | `200` sessions             |
+| DELETE | `/sessions/:id`       | own                  | none                                    | `204`                      |
+| DELETE | `/sessions`           | own                  | none                                    | `204`                      |
 
 All need the [proof of possession](#proof-of-possession) (`403 K-PR`).
 `GET /sync` adds `vaults[].data`, `orgMetas` and `orgs[].policy.exportAllowed`.
@@ -2461,14 +2660,14 @@ None of the new routes is open to a provisioner's session (`403 PV-SVC`).
 
 ### Errors (2d)
 
-| Code      | HTTP | Meaning                                                                                                                              |
-| --------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `DV-EX`   | 409  | The user or org has a data vault already                                                                                             |
-| `DV-OP`   | 403  | Not allowed on a data vault (delete, rename, exposure, any grant change, org grant, a `teamGrant` for another team than all members) |
-| `DV-ROLE` | 403  | Only owners and admins create, write or rotate the org data vault                                                                    |
-| `IOM-ORG` | 400  | The item is not in an org vault                                                                                                      |
-| `S-NF`    | 404  | No such session, or it belongs to another user                                                                                       |
-| `S-CUR`   | 400  | The current session ends by signing out, not here                                                                                    |
+| Code      | HTTP | Meaning                                                                                                                                       |
+| --------- | ---- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DV-EX`   | 409  | The user or org has a data vault already                                                                                                      |
+| `DV-OP`   | 403  | Not allowed on a data vault (delete, rename, folders, exposure, any grant change, org grant, a `teamGrant` for another team than all members) |
+| `DV-ROLE` | 403  | Only owners and admins create, write or rotate the org data vault                                                                             |
+| `IOM-ORG` | 400  | The item is a record of a data vault: it has no folder and no org collections                                                                 |
+| `S-NF`    | 404  | No such session, or it belongs to another user                                                                                                |
+| `S-CUR`   | 400  | The current session ends by signing out, not here                                                                                             |
 
 ## WireCloud mode (2e)
 
@@ -4448,10 +4647,12 @@ from the keeper's stays in a section "From <title>" per other item. Then the
 others go to the trash; nothing is trashed if the save fails. Attachments
 are not copied: they stay with their item in the trash (the preview says
 so). The list selects several items (check box, Ctrl/Cmd+click, Shift+click
-or Shift+arrows, Space, Ctrl/Cmd+A, Escape) for a folder, the favourites, a
+or Shift+arrows, Space, Ctrl/Cmd+A, Escape) for a folder (when all of them are
+in one vault that has folders and may be written), the favourites, a
 collection, the trash or another vault
-([Moving an item](#items-format-v1)), also by dragging them onto a folder or
-vault of the sidebar; each item goes on its own request.
+([Moving an item](#items-format-v1)), also by dragging them onto a vault, a
+folder (of another vault too: then they move there) or a collection of the
+sidebar; each item goes on its own requests.
 
 ### Emergency access
 
@@ -4518,7 +4719,10 @@ any open state ──revoke (owner) / decline, leave (person)──▶ revoked (
   of the caller's own: its `grant` opens with the emergency AAD of that
   contact and the owner's public key, never with the caller's account key,
   and it does not count as an own private vault (nor as one locked by a
-  sealed key). Its items and attachments come along, never their history
+  sealed key). Its items and attachments come along, and its
+  [folder tree](#folders-of-a-vault) and the items' folders: the contact holds
+  the vault key, so they can read the names of the folders in the owner's
+  private vaults (our clients do not show them there). Never the history
   (`GET /items/:id/history` `404 IT-NF`, `GET /vaults/:id/history`
   `404 VA-NF`); every write is `403 A-NATR`. Org vaults are never part of it.
   `takeover`: `GET /emergency` carries the wrap (`account`).
@@ -4567,7 +4771,7 @@ listed key differs, or whose pin does not open, is shown as **changed** (a
 warning) and gets nothing until the owner compares again. So a new key of the
 person (their own account key rotation) needs a new confirmation, and a server
 that swaps the listed key gets no wraps. A restore of a sealed key (2c) seals
-the pins again with the active data key, like folders and metas. Without the
+the pins again with the active data key, like the metas. Without the
 user data key (vault not loaded yet) nothing counts as confirmed.
 
 A person whose own account key changed cannot open the wraps any more until
@@ -4900,32 +5104,34 @@ with `{ code, current }`). Unknown body properties are silently stripped (not
 rejected). Ids are UUIDv7 in lower case. Errors common to all: `400 V-IP`,
 `401 A-NA`, `403 K-PR`.
 
-| Method | Path                              | Body                                                                                            | If-Match | Success                                                              | Errors                                                                                                                    |
-| ------ | --------------------------------- | ----------------------------------------------------------------------------------------------- | -------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/sync`                    | none                                                                                            |          | `200 { image, vaults, items, folders, metas }`                       |                                                                                                                           |
-| POST   | `/api/v1/vaults`                  | `{ id, name, icon?, keyVersion: 1, grant: { envelope } }`                                       |          | `201` vault                                                          | `409 VA-EX`                                                                                                               |
-| PATCH  | `/api/v1/vaults/:id`              | `{ name?, icon? }`                                                                              | yes      | `200 { revision }`                                                   | `404 VA-NF`, `403 A-NATR`, `409 S-CF`                                                                                     |
-| DELETE | `/api/v1/vaults/:id`              | none                                                                                            | yes      | `204`                                                                | `404 VA-NF`, `403 A-NATR`, `409 VA-NE`/`S-CF`                                                                             |
-| POST   | `/api/v1/vaults/:id/items/import` | `{ items[≤100] }`, see [Import and history routes](#import-and-history-routes-1c)               |          | `201 { imported }`                                                   | `404 VA-NF`, `403 A-NATR`, `409 IT-EX`                                                                                    |
-| GET    | `/api/v1/vaults/:id/history`      | query `after?`, `limit` (1 to 500)                                                              |          | `200 { entries, next }`                                              | `404 VA-NF`                                                                                                               |
-| POST   | `/api/v1/vaults/:id/items`        | `{ id, itemKey, itemKeyVersion, vaultKeyVersion, schemaVersion, data }`                         |          | `201 { revision: 1 }`                                                | `404 VA-NF`, `403 A-NATR`, `409 IT-EX`                                                                                    |
-| PUT    | `/api/v1/items/:id`               | `{ data, schemaVersion, itemKey?, itemKeyVersion?, vaultKeyVersion? }`                          | yes      | `200 { revision }`                                                   | `404 IT-NF`, `403 A-NATR`, `409 S-CF`                                                                                     |
-| POST   | `/api/v1/items/:id/trash`         | none                                                                                            | yes      | `200 { revision }`                                                   | `403 A-NATR`, `404 IT-NF`, `409 S-CF`                                                                                     |
-| POST   | `/api/v1/items/:id/restore`       | none                                                                                            | yes      | `200 { revision }`                                                   | `403 A-NATR`, `404 IT-NF`, `409 S-CF`                                                                                     |
-| DELETE | `/api/v1/items/:id`               | none (only from the trash)                                                                      | yes      | `204`                                                                | `403 A-NATR`, `404 IT-NF`, `409 IT-TR`/`S-CF`                                                                             |
-| POST   | `/api/v1/items/:id/move`          | `{ vaultId, itemKey, itemKeyVersion, vaultKeyVersion }`, see [Moving an item](#items-format-v1) | yes      | `200 { revision }`                                                   | `400 V-IP`, `403 A-NATR`/`DV-OP`/`IT-EXP`, `404 IT-NF`/`VA-NF`, `409 S-CF`/`RO-VER`/`IT-DEL`/`SN-QUOTA`/`WC-SUS`/`WC-LIM` |
-| GET    | `/api/v1/items/:id/history`       | none                                                                                            |          | `200 [{ revision, itemKeyVersion, schemaVersion, data, createdAt }]` | `404 IT-NF`                                                                                                               |
-| PUT    | `/api/v1/items/:id/meta`          | `{ data }` (sealed meta)                                                                        | optional | `200 { revision }`                                                   | `404 IT-NF`, `409 S-CF` (`current` may be `null`)                                                                         |
-| POST   | `/api/v1/folders`                 | `{ id, parentId?, name }` (sealed name)                                                         |          | `201 { revision: 1 }`                                                | `409 F-EX`, `404 F-NF`                                                                                                    |
-| PUT    | `/api/v1/folders/:id`             | `{ parentId?, name }` (omitted `parentId` keeps the parent, `null` moves to the top)            | yes      | `200 { revision }`                                                   | `404 F-NF`, `400 F-CY`, `409 S-CF`                                                                                        |
-| DELETE | `/api/v1/folders/:id`             | none (marks the folder and its subfolders deleted)                                              | yes      | `204`                                                                | `404 F-NF`, `409 S-CF`                                                                                                    |
+| Method | Path                              | Body                                                                                             | If-Match                | Success                                                                | Errors                                                                                                                    |
+| ------ | --------------------------------- | ------------------------------------------------------------------------------------------------ | ----------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/sync`                    | none                                                                                             |                         | `200 { image, vaults, items, folders, metas, orgMetas, shared, orgs }` |                                                                                                                           |
+| POST   | `/api/v1/vaults`                  | `{ id, name, icon?, keyVersion: 1, grant: { envelope } }`                                        |                         | `201` vault                                                            | `409 VA-EX`                                                                                                               |
+| PATCH  | `/api/v1/vaults/:id`              | `{ name?, icon? }`                                                                               | yes                     | `200 { revision }`                                                     | `404 VA-NF`, `403 A-NATR`, `409 S-CF`                                                                                     |
+| PUT    | `/api/v1/vaults/:id/folders`      | `{ data, keyVersion }`, see [Folders of a vault](#folders-of-a-vault)                            | yes (`foldersRevision`) | `200 { revision }`                                                     | `404 VA-NF`, `403 A-NATR`/`DV-OP`, `409 S-CF`/`RO-VER`/`WC-SUS`                                                           |
+| DELETE | `/api/v1/vaults/:id`              | none                                                                                             | yes                     | `204`                                                                  | `404 VA-NF`, `403 A-NATR`, `409 VA-NE`/`S-CF`                                                                             |
+| POST   | `/api/v1/vaults/:id/items/import` | `{ items[≤100] }`, see [Import and history routes](#import-and-history-routes-1c)                |                         | `201 { imported }`                                                     | `404 VA-NF`, `403 A-NATR`, `409 IT-EX`                                                                                    |
+| GET    | `/api/v1/vaults/:id/history`      | query `after?`, `limit` (1 to 500)                                                               |                         | `200 { entries, next }`                                                | `404 VA-NF`                                                                                                               |
+| POST   | `/api/v1/vaults/:id/items`        | `{ id, itemKey, itemKeyVersion, vaultKeyVersion, schemaVersion, data }`                          |                         | `201 { revision: 1 }`                                                  | `404 VA-NF`, `403 A-NATR`, `409 IT-EX`                                                                                    |
+| PUT    | `/api/v1/items/:id`               | `{ data, schemaVersion, itemKey?, itemKeyVersion?, vaultKeyVersion? }`                           | yes                     | `200 { revision }`                                                     | `404 IT-NF`, `403 A-NATR`, `409 S-CF`                                                                                     |
+| POST   | `/api/v1/items/:id/trash`         | none                                                                                             | yes                     | `200 { revision }`                                                     | `403 A-NATR`, `404 IT-NF`, `409 S-CF`                                                                                     |
+| POST   | `/api/v1/items/:id/restore`       | none                                                                                             | yes                     | `200 { revision }`                                                     | `403 A-NATR`, `404 IT-NF`, `409 S-CF`                                                                                     |
+| DELETE | `/api/v1/items/:id`               | none (only from the trash)                                                                       | yes                     | `204`                                                                  | `403 A-NATR`, `404 IT-NF`, `409 IT-TR`/`S-CF`                                                                             |
+| POST   | `/api/v1/items/:id/move`          | `{ vaultId, itemKey, itemKeyVersion, vaultKeyVersion }`, see [Moving an item](#items-format-v1)  | yes                     | `200 { revision }`                                                     | `400 V-IP`, `403 A-NATR`/`DV-OP`/`IT-EXP`, `404 IT-NF`/`VA-NF`, `409 S-CF`/`RO-VER`/`IT-DEL`/`SN-QUOTA`/`WC-SUS`/`WC-LIM` |
+| GET    | `/api/v1/items/:id/history`       | none                                                                                             |                         | `200 [{ revision, itemKeyVersion, schemaVersion, data, createdAt }]`   | `404 IT-NF`                                                                                                               |
+| PUT    | `/api/v1/items/:id/meta`          | `{ data }` (sealed meta)                                                                         | optional                | `200 { revision }`                                                     | `404 IT-NF`, `409 S-CF` (`current` may be `null`)                                                                         |
+| PUT    | `/api/v1/items/:id/org-meta`      | `{ data, itemKeyVersion }`, see [`ItemOrgMeta`](#itemorgmeta)                                    | optional                | `200 { revision }`                                                     | `404 IT-NF`, `400 IOM-ORG`, `403 A-NATR`, `409 S-CF`/`RO-VER`/`WC-SUS`                                                    |
+| DELETE | `/api/v1/folders/:id`             | none (marks a [former personal folder](#the-former-personal-folders) and its subfolders deleted) | yes                     | `204`                                                                  | `404 F-NF`, `409 S-CF`                                                                                                    |
 
 - A vault the caller has no grant on is `404 VA-NF`; a weak role on a visible
   vault is `403 A-NATR`.
 - Removing a vault locks its row first, so no item can be created between the
   emptiness check and the delete.
-- Item `data` is at most 270000 characters, the other sealed values at most 512
-  (names and folder names and meta: 4096). Envelope patterns: see
+- `POST /api/v1/folders` and `PUT /api/v1/folders/:id` are gone (`404 NF`).
+- Item `data` is at most 270000 characters, a folder tree 393216, a picture
+  22000, `ItemUserMeta` and `ItemOrgMeta` 4096, names and item keys 512.
+  Envelope patterns: see
   [Formats](#formats-wv1).
 
 ### Administration (instance admin only; `403 A-NATR` for everyone else)
@@ -4995,9 +5201,7 @@ requests per minute and user.
 | `IT-TR`                 | 409                | Only an item in the trash can be deleted for good                                                                                                                                  |
 | `IT-EXP`                | 403                | The org's export policy keeps a member from moving its items into a vault outside the org                                                                                          |
 | `IT-DEL`                | 409                | The item is in the trash: restore it before moving it to another vault                                                                                                             |
-| `F-NF`                  | 404                | No such folder                                                                                                                                                                     |
-| `F-EX`                  | 409                | A folder with this id exists already                                                                                                                                               |
-| `F-CY`                  | 400                | The move would put a folder into itself or its own subfolders                                                                                                                      |
+| `F-NF`                  | 404                | No such [former personal folder](#the-former-personal-folders)                                                                                                                     |
 | `S-PR`                  | 428                | `If-Match` header missing                                                                                                                                                          |
 | `S-CF`                  | 409                | Revision stale; the body carries `current`                                                                                                                                         |
 | `I-RQ`                  | 403                | Registration needs an invitation                                                                                                                                                   |
@@ -5041,6 +5245,20 @@ plus the SSH import errors (`SSH_WRONG_PASSPHRASE`, `SSH_UNKNOWN_FORMAT`,
 vault, item or user opens as `Decrypt`; the web app shows that item as
 unreadable instead of failing.
 
+Codes our clients raise for folders and collections
+(`packages/client/src/stores/`):
+
+| Code                             | Meaning                                                                                |
+| -------------------------------- | -------------------------------------------------------------------------------------- |
+| `FOLDERS_UNREADABLE`             | The vault's folder tree does not open here; it is never overwritten                    |
+| `FOLDER_CYCLE`                   | A folder would lie in itself or in one of its subfolders                               |
+| `FOLDER_TOO_DEEP`                | A new or moved folder would lie deeper than 20 levels                                  |
+| `COLLECTION_CYCLE`               | A collection would lie in itself or in one below it                                    |
+| `ORG_META_UNREADABLE`            | The item's folder and org collections do not open here; they are never overwritten     |
+| `ORGANIZE_OFFLINE`               | A change of folders, places or collections without the server                          |
+| `MOVE_PLACE_FAILED`              | The item is in the other vault, but its folder was not stored                          |
+| `ITEM_INVALID`, `ITEM_TOO_LARGE` | From the core, for a folder tree: over 1000 folders or a bad name; over 384 KiB sealed |
+
 ## Known limitations
 
 - **The login password alone can no longer destroy the account key**: closed
@@ -5060,7 +5278,8 @@ unreadable instead of failing.
 - No delta sync; `GET /sync` returns everything. Offline editing exists
   only in the desktop app: item writes made while the server is unreachable
   wait, sealed, in a queue per account and go out in order later, merged as
-  above on `409` (`packages/client/src/lib/pendingQueue.ts`).
+  above on `409` (`packages/client/src/lib/pendingQueue.ts`). Folders, the
+  folder of an item and collections cannot be changed offline.
 - A waiting offline edit of an item whose vault was rotated elsewhere is
   sealed again under the new key only while the app still has the old key
   open (it ran through the rotation). After a restart the old key is gone:
@@ -5111,6 +5330,10 @@ unreadable instead of failing.
 - **A stopped import can leave duplicates**: batches that are already saved
   stay, and importing the file again adds them a second time. No duplicate
   detection.
+- **Converting personal folders works from the last load.** If another device
+  moves an item to another vault while a run is under way, the item can end up at
+  the top level of its new vault instead of in a folder, and an empty folder
+  deleted there meanwhile can come back empty. No item is lost.
 - **The history route is not a snapshot**: it pages by row id, so changes made
   while a client pages may be missed or seen twice in an export.
 - **Very large Argon2 settings in a protected Bitwarden export** (up to 1024
