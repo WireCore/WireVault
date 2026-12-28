@@ -53,6 +53,11 @@ export function startHandover() {
 		sessionStorage.setItem(TOKEN, token);
 		worker.active.postMessage({ token, key: open.key });
 	});
+	// Back from the browser's cache: no next page picked the key up, and the
+	// one after a lock must not find it.
+	window.addEventListener('pageshow', (event) => {
+		if (event.persisted) void collect().then((key) => key?.fill(0));
+	});
 }
 
 function attempt<T>(read: () => T) {
@@ -63,20 +68,25 @@ function attempt<T>(read: () => T) {
 	}
 }
 
-/// Opens the vault with the key this tab's last page left, if there is one.
-export async function resume() {
+/// Takes the key this tab's last page left, if there is one.
+async function collect() {
 	const token = sessionStorage.getItem(TOKEN);
 	if (!token) return;
 	sessionStorage.removeItem(TOKEN);
 	const worker = (await navigator.serviceWorker?.getRegistration())?.active;
 	if (!worker) return;
-	const key = await new Promise<Uint8Array | undefined>((resolve) => {
+	return new Promise<Uint8Array | undefined>((resolve) => {
 		const { port1, port2 } = new MessageChannel();
 		port1.onmessage = (event: MessageEvent<Uint8Array | undefined>) =>
 			resolve(event.data);
 		setTimeout(() => resolve(undefined), ANSWER_MS);
 		worker.postMessage({ token }, [port2]);
 	});
+}
+
+/// Opens the vault with the key this tab's last page left, if there is one.
+export async function resume() {
+	const key = await collect();
 	if (!key) return;
 	try {
 		// Checked against the account's public key, so another account's key

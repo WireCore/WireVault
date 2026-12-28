@@ -770,7 +770,8 @@ asks for them with a random name from `sessionStorage`, checks the key against
 the account's public key, proves possession and starts a new idle time.
 
 - The key is never written to storage by the app; only the random name is.
-- A locked or signed-out page hands over nothing.
+- A locked or signed-out page hands over nothing, and a page the browser brings
+  back from its back/forward cache takes back what it handed over.
 - For those 10 seconds the vault can be opened without the master password by
   reopening the closed tab in the same browser profile, as long as its session
   is valid. A new tab does not have the name.
