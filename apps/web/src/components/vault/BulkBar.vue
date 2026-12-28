@@ -20,9 +20,10 @@
 	import { canWrite } from './model';
 
 	/// What the picked entries can get at once (also by drag and drop onto
-	/// the sidebar): a folder (also of another vault), another vault, the favourites, a collection,
-	/// the trash. Each goes item by item through the store; entries an action
-	/// does not apply to (shared with me, read only, another org) are skipped.
+	/// the sidebar): a folder (also of another vault), another vault, the
+	/// favourites, a collection, the trash. Each goes item by item through the
+	/// store; entries an action does not apply to (shared with me, read only,
+	/// another org) are skipped.
 	export type BulkAction =
 		| { kind: 'folder'; vaultId: string; folderId: string | null }
 		| { kind: 'vault'; vaultId: string }

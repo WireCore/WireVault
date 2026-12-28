@@ -11,7 +11,8 @@ import { canWrite } from './model';
 
 /// The collections an item can show or change: own collections for every
 /// item; the org's only for its vaults' items, changed only with write right.
-/// Each is named by its path. Unknown ids are not shown. Empty: nothing to assign (no dialog, no menu entry).
+/// Each is named by its path. Unknown ids are not shown. Empty: nothing to
+/// assign (no dialog, no menu entry).
 export function useCollectionGroups(entry: () => DecryptedItem) {
 	const { t } = useI18n();
 	const items = useItemsStore();

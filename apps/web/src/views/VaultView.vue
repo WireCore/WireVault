@@ -214,7 +214,8 @@
 	});
 
 	// Under the title: where it lies (a vault's org, a folder's vault and
-	// parents, a collection's parents), and whether the vault only reads.
+	// parents, a collection's parents). Whether the vault only reads stands
+	// beside it: a long path must not cut it off.
 	const subheading = computed(() => {
 		const f = filter.value;
 		if (f.kind === 'collection')
@@ -235,12 +236,11 @@
 					]
 				: []),
 		];
-		return [
-			place.filter(Boolean).join(' › '),
-			canWrite(items.vaults, v.id) ? '' : t('vault.onlyRead'),
-		]
-			.filter(Boolean)
-			.join(' · ');
+		return place.filter(Boolean).join(' › ');
+	});
+	const readOnly = computed(() => {
+		const v = chosen.value ?? folderVault.value;
+		return !!v && !canWrite(items.vaults, v.id);
 	});
 
 	const entries = computed(() =>
@@ -706,8 +706,6 @@
 			const next = nav.take();
 			if (!next) return;
 			if (next.kind === 'newItem') chooserOpen.value = true;
-			else if (next.kind === 'folder')
-				void folderAction(next.action, next.vaultId);
 			else if (next.kind === 'createVault')
 				vaultDialog.value = {
 					mode: 'new',
@@ -805,12 +803,20 @@
 								}}</span>
 							</div>
 							<p
-								v-if="subheading"
-								class="truncate text-xs text-muted"
-								:title="subheading"
+								v-if="subheading || readOnly"
+								class="flex gap-1 text-xs text-muted"
 								data-testid="vault-info"
 							>
-								{{ subheading }}
+								<span
+									v-if="subheading"
+									class="truncate"
+									:title="subheading"
+									>{{ subheading }}</span
+								>
+								<span v-if="readOnly" class="shrink-0"
+									><template v-if="subheading">· </template
+									>{{ t('vault.onlyRead') }}</span
+								>
 							</p>
 						</div>
 						<div class="flex shrink-0 items-center gap-1">
@@ -956,7 +962,7 @@
 								: t('vault.empty')
 						"
 						:description="
-							folder && !query.trim()
+							folder && organizable && !query.trim()
 								? t('vault.folderEmptyBody')
 								: undefined
 						"

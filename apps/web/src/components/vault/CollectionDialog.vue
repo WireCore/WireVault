@@ -10,6 +10,7 @@
 		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
 	import { pathOf, pathOptions, subtree } from '@wirevault/client/lib/tree';
+	import { uuidv7 } from '@wirevault/client/lib/uuid';
 	import {
 		useDataStore,
 		type CollectionDef,
@@ -33,6 +34,9 @@
 	const data = useDataStore();
 	const nav = useNavStore();
 
+	// The collection since the dialog opened: `collection` goes with the filter
+	// once it is deleted elsewhere. A new one keeps its id for a second try.
+	const id = ref('');
 	const name = ref('');
 	const parent = ref('');
 	const error = ref('');
@@ -40,50 +44,54 @@
 
 	const nodes = computed(() => data.collectionNodes(props.scope));
 	// Never into itself or one below it.
-	const parents = computed(() =>
-		pathOptions(
-			nodes.value,
-			props.mode === 'move' ? props.collection?.id : undefined
-		)
-	);
-	const below = computed(() =>
-		props.collection
-			? subtree(props.collection.id, nodes.value).size - 1
-			: 0
-	);
+	const parents = computed(() => pathOptions(nodes.value, id.value));
+	const below = computed(() => subtree(id.value, nodes.value).size - 1);
 
 	watch(open, (now) => {
 		if (!now) return;
 		error.value = '';
+		id.value =
+			props.mode === 'new' ? uuidv7() : (props.collection?.id ?? '');
 		name.value =
 			props.mode === 'new' ? '' : (props.collection?.def.name ?? '');
-		// A renamed one stays where it is.
-		parent.value =
-			(props.mode === 'new'
+		const at =
+			props.mode === 'new'
 				? props.parentId
-				: props.collection?.def.parentId) ?? '';
+				: props.collection?.def.parentId;
+		// An unknown parent counts as the top level.
+		parent.value = nodes.value.some((n) => n.id === at) ? at! : '';
 	});
 
 	async function submit() {
 		busy.value = true;
 		error.value = '';
 		try {
-			if (props.mode === 'delete')
-				await data.deleteCollection(
-					props.scope,
-					props.collection?.id ?? ''
-				);
+			const { mode, scope } = props;
+			// As it is now: what this dialog does not change stays as others
+			// left it. A new one is there if only the answer was lost.
+			const live = data.collections(scope).find((c) => c.id === id.value);
+			const parentId =
+				(mode === 'rename' ? live?.def.parentId : parent.value) || null;
+			if (
+				(mode !== 'new' && !live) ||
+				((mode === 'new' || mode === 'move') &&
+					parentId &&
+					!nodes.value.some((n) => n.id === parentId))
+			)
+				throw new Error('ITEM_NOT_FOUND');
+			if (mode === 'delete') await data.deleteCollection(scope, id.value);
 			else {
 				await data.saveCollection(
-					props.scope,
-					props.mode === 'new' ? null : (props.collection?.id ?? ''),
-					name.value.trim(),
-					parent.value || null
+					scope,
+					live ? live.id : null,
+					mode === 'move' ? live!.def.name : name.value.trim(),
+					parentId,
+					live ? undefined : id.value
 				);
 				// Shown in the sidebar, wherever it lies now.
 				nav.reveal(
-					props.scope.kind === 'org' ? props.scope.orgId : 'user',
-					pathOf(parent.value, nodes.value).map((n) => n.id)
+					scope.kind === 'org' ? scope.orgId : 'user',
+					pathOf(parentId ?? '', nodes.value).map((n) => n.id)
 				);
 			}
 			open.value = false;

@@ -239,7 +239,7 @@ test('a folder chosen elsewhere is shown: its vault and its parents open, and st
 	const items = useItemsStore();
 	// Two vaults can hold the same folder id.
 	items.vaults.push({ ...items.vaults[0], id: 'v2', name: 'Copy' });
-	const router = await mountFrame();
+	await mountFrame();
 	useNavStore().filter = { kind: 'folder', vaultId: 'v1', value: 'f3' };
 	await flushPromises();
 	expect(
@@ -253,7 +253,6 @@ test('a folder chosen elsewhere is shown: its vault and its parents open, and st
 	wrapper!.unmount();
 	await mountFrame();
 	expect(node('f1').getAttribute('aria-expanded')).toBe('true');
-	expect(router).toBeDefined();
 	// Another account starts closed.
 	useSessionStore().user = { id: 'u2', email: 'bob@example.test' };
 	await flushPromises();
@@ -416,6 +415,14 @@ test('folders and collections take a drop, but only where the user may write', a
 		kind: 'drop',
 		target: { kind: 'folder', vaultId: 'v1', id: 'f1' },
 		ids: ['i1'],
+	});
+	// The whole row takes it: the indent and the chevron, too.
+	for (const part of ['branch-control', 'branch-indicator'])
+		expect(
+			dropped(`[role=treeitem][data-value=f1] [data-part=${part}]`)
+		).toMatchObject({ target: { kind: 'folder', id: 'f1' } });
+	expect(dropped('[role=treeitem][data-value=f2]')).toMatchObject({
+		target: { kind: 'folder', id: 'f2' },
 	});
 	expect(dropped('[data-testid=collection-c1]')).toEqual({
 		kind: 'drop',

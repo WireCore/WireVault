@@ -290,16 +290,6 @@ function consoleErrors(page: Page) {
 	page.on('pageerror', (e) => errors.push(e.message));
 	return errors;
 }
-const chooseIn = async (page: Page, id: string, name: string) => {
-	// The options are indented by their level.
-	const option = page
-		.getByTestId(id)
-		.locator('option')
-		.filter({ hasText: name });
-	await page
-		.getByTestId(id)
-		.selectOption(await option.first().getAttribute('value'));
-};
 const location = (page: Page) => page.getByTestId('item-path');
 const WIDE = { width: 1440, height: 900 };
 const PHONE = { width: 360, height: 780 };
@@ -364,7 +354,7 @@ test('folders of a vault through the page: create, fill, drag, rename, move, del
 	await newFolder(page, 'Archiv');
 	await treeNode(page, 'Kundin').click();
 	await (await vaultMenu(page, 'level.move')).click();
-	await chooseIn(page, 'folder-parent', 'Archiv');
+	await page.getByTestId('folder-parent').selectOption({ label: 'Archiv' });
 	await page.getByTestId('folder-submit').click();
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await row(page, 'Angebot').click();
@@ -490,6 +480,14 @@ test('nested collections, and what a reader sees of the folders of an organisati
 	await page.setViewportSize(PHONE);
 	await expect(location(page)).toContainText('ServerOrdner-');
 	await fits(page);
+	// Every line of the wrapped path starts at the content's edge.
+	const starts = await location(page)
+		.getByRole('button')
+		.evaluateAll((all) => all.map((b) => b.getBoundingClientRect().x));
+	const icons = await location(page)
+		.locator('svg')
+		.evaluateAll((all) => all.map((i) => i.getBoundingClientRect().x));
+	expect(Math.min(...icons)).toBeGreaterThan(Math.min(...starts));
 	await shot(page, 'entry-360');
 	await page.goBack();
 	await expect(row(page, 'Tief')).toBeVisible();
@@ -526,6 +524,12 @@ test('nested collections, and what a reader sees of the folders of an organisati
 	await row(guest, ORG_ITEM).click();
 	await expect(location(guest)).toContainText('ServerBerlin');
 	await expect(guest.getByTestId('item-folder')).toHaveCount(0);
+	// Beside the path, not cut off with it.
+	const only = guest.getByTestId('vault-info').getByText('Read only');
+	expect(await only.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(
+		true
+	);
+	await expect(only).toBeInViewport({ ratio: 1 });
 	await shot(guest, 'reader', { size: WIDE, locales: ['de'] });
 	expect(guestErrors).toEqual([]);
 	await context.close();

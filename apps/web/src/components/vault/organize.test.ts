@@ -287,6 +287,74 @@ test('a folder is renamed and moved within its vault, never into itself or its s
 	);
 });
 
+test('a folder dialog writes nothing once its folder or the chosen parent is gone, and a second try makes no second folder', async () => {
+	const items = useItemsStore();
+	const [vault] = items.vaults;
+	vault.folders = [...TREE];
+	const change = realChanges();
+	await mountVault();
+	const submit = () => click('[data-testid=folder-submit]');
+	const gone = async (left: typeof TREE) => {
+		items.vaults[0].folders = [...left];
+		await flushPromises();
+		await submit();
+		expect(q('[data-testid=folder-error]')!.textContent).toContain(
+			en.errors.ITEM_NOT_FOUND
+		);
+		expect(items.vaults[0].folders).toEqual(left);
+		await click('[data-testid=folder-cancel]');
+		items.vaults[0].folders = [...TREE];
+		await flushPromises();
+	};
+	const others = TREE.slice(0, 2);
+	for (const action of [en.organize.rename, en.organize.move]) {
+		await openFolder('c');
+		await listMenu(action);
+		await gone(others);
+	}
+	await openFolder('c');
+	await listMenu(en.organize.newSubfolder);
+	await fill('[data-testid=folder-name]', 'Below');
+	await gone(others);
+	await openFolder('a');
+	await listMenu(en.organize.move);
+	await fill('[data-testid=folder-parent]', 'c', 'change');
+	await gone(others);
+
+	// Stored, but the answer was lost.
+	await openFolder('a');
+	await listMenu(en.organize.newSubfolder);
+	await fill('[data-testid=folder-name]', 'Once');
+	const run = change.getMockImplementation()!;
+	change.mockImplementationOnce(async (...args) => {
+		await run(...args);
+		throw new Error('ORGANIZE_OFFLINE');
+	});
+	await submit();
+	expect(q('[data-testid=folder-error]')).not.toBeNull();
+	// The new folder is not offered as its own parent.
+	expect(options('[data-testid=folder-parent]')).not.toContain(
+		'Alpha / Once'
+	);
+	await submit();
+	expect(q('[data-testid=folder-name]')).toBeNull();
+	expect(
+		items.vaults[0].folders.filter((f) => f.name === 'Once')
+	).toHaveLength(1);
+});
+
+test('an empty folder says how to fill it only to those who may', async () => {
+	const [own] = useItemsStore().vaults;
+	own.folders = [...TREE];
+	useItemsStore().vaults.push({ ...own, id: 'read', role: 'read' });
+	await mountVault();
+	await openFolder('c');
+	expect(body().textContent).toContain(en.vault.folderEmptyBody);
+	await openFolder('c', 'read');
+	expect(body().textContent).toContain(en.vault.folderEmptyTitle);
+	expect(body().textContent).not.toContain(en.vault.folderEmptyBody);
+});
+
 test('deleting a folder names its sublevels, keeps the entries and falls back to the vault', async () => {
 	const items = useItemsStore();
 	items.vaults[0].folders = [...TREE];

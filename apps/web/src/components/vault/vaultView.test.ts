@@ -243,11 +243,15 @@ test('sort by name, modified, created and last used', async () => {
 });
 
 test('an action the sidebar chose on another page runs once the vault opens', async () => {
-	useNavStore().request({ kind: 'folder', action: 'new', vaultId: 'v1' });
+	useNavStore().request({
+		kind: 'collection',
+		action: 'new',
+		scope: { kind: 'user' },
+	});
 	await mountVault();
-	expect(document.body.querySelector('[data-testid=folder-name]')).not.toBe(
-		null
-	);
+	expect(
+		document.body.querySelector('[data-testid=collection-name]')
+	).not.toBe(null);
 	expect(useNavStore().action).toBeNull();
 });
 

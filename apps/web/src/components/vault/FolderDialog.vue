@@ -27,6 +27,9 @@
 	const items = useItemsStore();
 	const nav = useNavStore();
 
+	// The folder since the dialog opened: `folder` goes with the filter once it
+	// is deleted elsewhere. A new one keeps its id for a second try.
+	const id = ref('');
 	const name = ref('');
 	const parent = ref('');
 	const error = ref('');
@@ -36,22 +39,18 @@
 	const folders = computed(
 		() => items.vaults.find((v) => v.id === props.vaultId)?.folders ?? []
 	);
-	const parents = computed(() =>
-		pathOptions(
-			folders.value,
-			props.mode === 'move' ? props.folder?.id : undefined
-		)
-	);
+	const parents = computed(() => pathOptions(folders.value, id.value));
 	const title = computed(() => t(`organize.${props.mode}Folder`));
 
 	watch(open, (now) => {
 		if (!now) return;
 		error.value = '';
+		id.value = props.mode === 'new' ? uuidv7() : (props.folder?.id ?? '');
 		name.value = props.mode === 'rename' ? (props.folder?.name ?? '') : '';
-		parent.value =
-			(props.mode === 'new'
-				? props.folder?.id
-				: props.folder?.parentId) ?? '';
+		const at =
+			props.mode === 'new' ? props.folder?.id : props.folder?.parentId;
+		// An unknown parent counts as the top level.
+		parent.value = folders.value.some((f) => f.id === at) ? at! : '';
 	});
 
 	// The codes of a tree the core refuses; their usual text is an entry's.
@@ -64,19 +63,25 @@
 		busy.value = true;
 		error.value = '';
 		try {
-			const id = props.mode === 'new' ? uuidv7() : props.folder!.id;
+			const { mode } = props;
+			const own = id.value;
 			const parentId = parent.value || null;
-			const change =
-				props.mode === 'rename'
-					? { name: name.value.trim() }
-					: { parentId };
+			const change = {
+				...(mode !== 'move' && { name: name.value.trim() }),
+				...(mode !== 'rename' && { parentId }),
+			};
 			await items.changeFolders(props.vaultId, (list) => {
-				if (props.mode === 'new')
-					return [...list, { id, parentId, name: name.value.trim() }];
+				const has = (one: string) => list.some((f) => f.id === one);
 				// Deleted elsewhere meanwhile: nothing to change any more.
-				if (!list.some((f) => f.id === id))
+				if (
+					(mode !== 'new' && !has(own)) ||
+					(mode !== 'rename' && parentId && !has(parentId))
+				)
 					throw new Error('ITEM_NOT_FOUND');
-				return list.map((f) => (f.id === id ? { ...f, ...change } : f));
+				// A new one is there if only the answer was lost.
+				return has(own)
+					? list.map((f) => (f.id === own ? { ...f, ...change } : f))
+					: [...list, { id: own, parentId, name: name.value.trim() }];
 			});
 			// Shown in the sidebar, wherever it lies now.
 			nav.reveal('vaults', [props.vaultId]);

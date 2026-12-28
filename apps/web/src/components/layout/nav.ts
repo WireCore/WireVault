@@ -9,7 +9,6 @@ import type { Filter } from '../vault/model';
 /// What the sidebar and the header ask the vault page to do (its dialogs live there).
 export type NavAction =
 	| { kind: 'newItem' }
-	| { kind: 'folder'; action: 'new'; vaultId: string }
 	| { kind: 'createVault'; orgId: string }
 	| {
 			kind: 'collection';

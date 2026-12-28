@@ -189,11 +189,6 @@
 				:key="place.filter.value"
 				class="flex max-w-full min-w-0 items-center"
 			>
-				<ChevronRight
-					v-if="i"
-					class="size-3.5 shrink-0"
-					aria-hidden="true"
-				/>
 				<Button
 					variant="text"
 					size="xs"
@@ -203,6 +198,12 @@
 					@click="nav.filter = place.filter"
 					><span class="truncate">{{ place.name }}</span></Button
 				>
+				<!-- After the name: a wrapped line starts at the edge. -->
+				<ChevronRight
+					v-if="i < path.length - 1"
+					class="size-3.5 shrink-0"
+					aria-hidden="true"
+				/>
 			</span>
 		</nav>
 		<header class="flex flex-wrap items-center gap-3">

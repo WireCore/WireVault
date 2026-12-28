@@ -47,6 +47,15 @@
 			? now.filter((o) => o !== id)
 			: [...now, id];
 	}
+	/// The node whose row, from edge to edge, an entry is dragged over.
+	const rowOf = (event: DragEvent) =>
+		(event.target as Element).closest<HTMLElement>(
+			'[data-part=branch-control], [data-part=item]'
+		)?.dataset.value;
+	function drop(event: DragEvent) {
+		const id = rowOf(event);
+		if (id) emit('drop', event, id);
+	}
 	// Deep levels stop indenting: their names stay readable. Through the
 	// parts: the tree does not hand its `classes` on to the rows.
 	const rows = [
@@ -68,6 +77,8 @@
 		unmount-on-exit
 		:class="rows"
 		@click.capture="toggle"
+		@dragover="rowOf($event) && emit('over', $event)"
+		@drop="drop"
 		@update:expanded-value="(ids: string[]) => (nav.open[tree] = ids)"
 		@update:selected-value="
 			(ids: string[]) => ids[0] && emit('select', ids[0])
@@ -78,8 +89,6 @@
 				:data-testid="`${kind}-${node.id}`"
 				class="flex h-full min-w-0 flex-1 items-center gap-2"
 				:title="node.label"
-				@dragover="emit('over', $event)"
-				@drop="emit('drop', $event, node.id)"
 				><component
 					:is="icon"
 					class="size-4 shrink-0 text-muted"

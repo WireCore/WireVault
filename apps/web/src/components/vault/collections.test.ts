@@ -302,7 +302,8 @@ test('org collections are created, renamed and deleted by owners and admins only
 		{ kind: 'user' },
 		null,
 		'Family',
-		null
+		null,
+		expect.any(String)
 	);
 
 	// Renamed where it lies.
@@ -318,7 +319,8 @@ test('org collections are created, renamed and deleted by owners and admins only
 		{ kind: 'org', orgId: 'o2' },
 		'oc2',
 		'Printers',
-		'oc9'
+		'oc9',
+		undefined
 	);
 
 	await menu(en.organize.deleteConfirm);
@@ -356,7 +358,13 @@ test('collections nest: new below the open one, moved within their scope, a pare
 	await flushPromises();
 	await click('[data-testid=collection-submit]');
 	const scope = { kind: 'user' };
-	expect(save).toHaveBeenLastCalledWith(scope, null, 'Köln', 'c1');
+	expect(save).toHaveBeenLastCalledWith(
+		scope,
+		null,
+		'Köln',
+		'c1',
+		expect.any(String)
+	);
 
 	await menu(en.organize.move);
 	const parent = q<HTMLSelectElement>('[data-testid=collection-parent]')!;
@@ -367,7 +375,13 @@ test('collections nest: new below the open one, moved within their scope, a pare
 	parent.value = 'c3';
 	parent.dispatchEvent(new Event('change', { bubbles: true }));
 	await click('[data-testid=collection-submit]');
-	expect(save).toHaveBeenLastCalledWith(scope, 'c1', 'Clients', 'c3');
+	expect(save).toHaveBeenLastCalledWith(
+		scope,
+		'c1',
+		'Clients',
+		'c3',
+		undefined
+	);
 
 	await menu(en.organize.deleteConfirm);
 	expect(q('[role=dialog]')!.textContent).toContain('one collection below');
@@ -380,6 +394,104 @@ test('collections nest: new below the open one, moved within their scope, a pare
 	expect(q('[data-testid=assign-c2]')!.textContent.trim()).toBe(
 		'Clients / Berlin'
 	);
+});
+
+test('a collection dialog sent again keeps what others changed meanwhile, and writes nothing once its target or parent is gone', async () => {
+	const data = useDataStore();
+	const items = useItemsStore();
+	const save = vi.spyOn(data, 'saveCollection');
+	const scope = { kind: 'user' };
+	const add = (id: string, name: string, parentId?: string) =>
+		items.records.set(id, {
+			id,
+			vaultId: 'd1',
+			revision: 1,
+			deletedAt: null,
+			record: { kind: 'collection', name, parentId },
+		});
+	const type = async (value: string) => {
+		const name = q<HTMLInputElement>('[data-testid=collection-name]')!;
+		name.value = value;
+		name.dispatchEvent(new Event('input', { bubbles: true }));
+		await flushPromises();
+	};
+	const choose = async (value: string) => {
+		const parent = q<HTMLSelectElement>('[data-testid=collection-parent]')!;
+		parent.value = value;
+		parent.dispatchEvent(new Event('change', { bubbles: true }));
+		await flushPromises();
+	};
+	const submit = () => click('[data-testid=collection-submit]');
+	const error = () => q('[data-testid=collection-error]')!.textContent;
+	add('c2', 'Zoo');
+	await mountVault();
+	await click('[data-testid=collection-c1]');
+
+	// Renamed by someone else while this one moves it.
+	await menu(en.organize.move);
+	await choose('c2');
+	save.mockRejectedValueOnce(new Error('CONFLICT'));
+	await submit();
+	add('c1', 'Customers');
+	await flushPromises();
+	save.mockResolvedValueOnce('c1');
+	await submit();
+	expect(save).toHaveBeenLastCalledWith(
+		scope,
+		'c1',
+		'Customers',
+		'c2',
+		undefined
+	);
+
+	// Moved by someone else while this one renames it.
+	await menu(en.organize.rename);
+	await type('Buyers');
+	add('c1', 'Customers', 'c2');
+	await flushPromises();
+	save.mockResolvedValueOnce('c1');
+	await submit();
+	expect(save).toHaveBeenLastCalledWith(
+		scope,
+		'c1',
+		'Buyers',
+		'c2',
+		undefined
+	);
+
+	// A lost answer: the second try makes the same collection.
+	await menu(en.collections.newSub);
+	await type('Berlin');
+	save.mockRejectedValueOnce(new Error('ORGANIZE_OFFLINE'));
+	await submit();
+	const id = save.mock.lastCall![4]!;
+	save.mockResolvedValueOnce(id);
+	await submit();
+	expect(save.mock.lastCall).toEqual([scope, null, 'Berlin', 'c1', id]);
+
+	save.mockClear();
+	// The chosen parent goes, then the collection itself.
+	add('c1', 'Customers');
+	await flushPromises();
+	await menu(en.organize.move);
+	await choose('c2');
+	items.records.delete('c2');
+	await flushPromises();
+	await submit();
+	expect(error()).toContain(en.errors.ITEM_NOT_FOUND);
+	await click('[data-testid=collection-cancel]');
+	for (const action of [en.organize.rename, en.organize.deleteConfirm]) {
+		add('c1', 'Customers');
+		await flushPromises();
+		await click('[data-testid=collection-c1]');
+		await menu(action);
+		items.records.delete('c1');
+		await flushPromises();
+		await submit();
+		expect(error()).toContain(en.errors.ITEM_NOT_FOUND);
+		await click('[data-testid=collection-cancel]');
+	}
+	expect(save).not.toHaveBeenCalled();
 });
 
 test('collection filter never shows items outside the store', async () => {
