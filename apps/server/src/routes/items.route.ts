@@ -40,6 +40,7 @@ type ImportEntry = Fields & {
 	id: string;
 	trashed?: boolean;
 	meta?: string;
+	orgMeta?: { data: string; itemKeyVersion: number };
 	history?: { data: string; schemaVersion: number; itemKeyVersion: number }[];
 };
 
@@ -49,6 +50,14 @@ const fields = {
 	vaultKeyVersion: version,
 	schemaVersion: version,
 	data: sealed(ITEM_DATA_MAX),
+};
+
+/// What everyone in the vault shares about an item, sealed with its key.
+const orgMeta = {
+	type: 'object',
+	required: ['data', 'itemKeyVersion'],
+	additionalProperties: false,
+	properties: { data: sealed(4096), itemKeyVersion: version },
 };
 
 export default (fastify: FastifyInstance) => {
@@ -99,6 +108,7 @@ export default (fastify: FastifyInstance) => {
 									...fields,
 									trashed: { type: 'boolean' },
 									meta: sealed(4096),
+									orgMeta,
 									history: {
 										type: 'array',
 										maxItems: 100,
@@ -331,12 +341,7 @@ export default (fastify: FastifyInstance) => {
 		{
 			schema: {
 				params: idParams,
-				body: {
-					type: 'object',
-					required: ['data', 'itemKeyVersion'],
-					additionalProperties: false,
-					properties: { data: sealed(4096), itemKeyVersion: version },
-				},
+				body: orgMeta,
 			},
 		},
 		async (request, reply) => {

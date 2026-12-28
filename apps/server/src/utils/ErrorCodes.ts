@@ -43,14 +43,12 @@ export enum ErrorCodes {
 	ITEM_EXPORT_BLOCKED = 'IT-EXP',
 	ITEM_TRASHED = 'IT-DEL',
 	FOLDER_NOT_FOUND = 'F-NF',
-	FOLDER_EXISTS = 'F-EX',
-	FOLDER_CYCLE = 'F-CY',
 	// Data vaults (templates, collections)
 	DATA_VAULT_EXISTS = 'DV-EX',
 	DATA_VAULT_OP = 'DV-OP',
 	DATA_VAULT_ROLE = 'DV-ROLE',
-	// Org collection assignments of items
-	ITEM_ORG_META_NOT_ORG = 'IOM-ORG',
+	// An item of a data vault has no org meta (folder, org collections)
+	ITEM_ORG_META_DATA_VAULT = 'IOM-ORG',
 	// Revisions
 	PRECONDITION_REQUIRED = 'S-PR',
 	CONFLICT = 'S-CF',
@@ -84,6 +82,7 @@ export enum ErrorCodes {
 	ROTATION_INCOMPLETE = 'RO-INC',
 	ROTATION_ORDER = 'RO-ORD',
 	ROTATION_ATTACHMENTS = 'RO-ATT',
+	ROTATION_FOLDERS = 'RO-FOLD',
 	// Account recovery
 	RECOVERY_OFF = 'RC-OFF',
 	RECOVERY_NEEDS_D36 = 'RC-D36',

@@ -6,6 +6,8 @@ export const vaultDto = (
 		id: string;
 		name: string;
 		icon: string | null;
+		folders: string | null;
+		foldersRevision: number;
 		keyVersion: number;
 		travelSafe: boolean;
 		approvalRequired: boolean;
@@ -33,6 +35,9 @@ export const vaultDto = (
 	id: v.id,
 	name: v.name,
 	icon: v.icon,
+	// The sealed folder tree; 0 while there never was one.
+	folders: v.folders,
+	foldersRevision: v.foldersRevision,
 	keyVersion: v.keyVersion,
 	revision: v.revision,
 	role: a.role,

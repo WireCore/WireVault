@@ -1,0 +1,3 @@
+-- AlterTable
+ALTER TABLE `Vault` ADD COLUMN `folders` MEDIUMTEXT NULL,
+    ADD COLUMN `foldersRevision` INTEGER NOT NULL DEFAULT 0;

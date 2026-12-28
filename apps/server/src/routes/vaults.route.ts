@@ -5,6 +5,7 @@ import * as grants from 'services/GrantService';
 import {
 	clearExposure,
 	create,
+	putFolders,
 	remove,
 	type Role,
 	update,
@@ -13,6 +14,7 @@ import { parseIfMatch } from 'utils/revision';
 import {
 	id,
 	idParams,
+	MAX_SEALED_FOLDERS,
 	MAX_SEALED_ICON,
 	sealed,
 	version,
@@ -128,6 +130,39 @@ export default (fastify: FastifyInstance) => {
 			const userId = await requireUnlockedUser(request);
 			const revision = parseIfMatch(request.headers['if-match']);
 			const result = await update(
+				userId,
+				request.params.id,
+				revision,
+				request.body
+			);
+			return withEtag(reply, result.revision).send(result);
+		}
+	);
+
+	// `If-Match` is the revision of the tree, not of the vault.
+	fastify.put<{
+		Params: { id: string };
+		Body: { data: string; keyVersion: number };
+	}>(
+		'/api/v1/vaults/:id/folders',
+		{
+			schema: {
+				params: idParams,
+				body: {
+					type: 'object',
+					required: ['data', 'keyVersion'],
+					additionalProperties: false,
+					properties: {
+						data: sealed(MAX_SEALED_FOLDERS),
+						keyVersion: version,
+					},
+				},
+			},
+		},
+		async (request, reply) => {
+			const userId = await requireUnlockedUser(request);
+			const revision = parseIfMatch(request.headers['if-match']);
+			const result = await putFolders(
 				userId,
 				request.params.id,
 				revision,

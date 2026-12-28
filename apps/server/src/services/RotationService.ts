@@ -35,6 +35,13 @@ export type RotationGrant = {
 	envelope: string;
 };
 
+/// The folder tree of a rotated vault under the new key, or `dropped`.
+export type RotationFolders = {
+	data?: string;
+	dropped?: true;
+	revision: number;
+};
+
 export type RotationItem = {
 	id: string;
 	revision: number;
@@ -235,10 +242,12 @@ export async function info(userId: string, vaultId: string) {
 	return {
 		fromVersion,
 		toVersion,
-		// The sealed name and picture under the current key and whether a
-		// rotation is due.
+		// The sealed name, picture and folder tree under the current key and
+		// whether a rotation is due.
 		name: vault.name,
 		icon: vault.icon,
+		folders: vault.folders,
+		foldersRevision: vault.foldersRevision,
 		keyStale: vault.keyStale,
 		rotating:
 			vault.rotatingTo === null
@@ -257,7 +266,9 @@ export async function info(userId: string, vaultId: string) {
 /// once, the old grants stay until `complete`. While one runs: the rotating
 /// client resumes, another takes over once the heartbeat is older than 10
 /// minutes (same versions, `name` and `grants` are not needed), otherwise 409
-/// RO-RUN with `{ by, heartbeatAt }`.
+/// RO-RUN with `{ by, heartbeatAt }`. A stored folder tree comes along under
+/// the new key and keeps its revision, or goes with `dropped` (it did not
+/// open; audited); without either, or read at another revision, 409 RO-FOLD.
 export function start(
 	userId: string,
 	provenKeyId: number,
@@ -267,10 +278,12 @@ export function start(
 		toVersion: number;
 		name?: string;
 		icon?: string;
+		folders?: RotationFolders;
 		link?: string;
 		grants?: RotationGrant[];
 	}
 ) {
+	const request = authRequest.getStore();
 	return locked(userId, provenKeyId, vaultId, 'manage', async (tx, vault) => {
 		const { fromVersion, toVersion } = versions(vault);
 		if (vault.rotatingTo !== null) {
@@ -298,6 +311,10 @@ export function start(
 		if (!input.name || !input.link || !input.grants) {
 			throw invalid('name, link and grants');
 		}
+		const stored = vault.folders === null ? null : vault.foldersRevision;
+		if ((input.folders?.revision ?? null) !== stored) {
+			throw refused(ErrorCodes.ROTATION_FOLDERS);
+		}
 		assertRecipients(await recipientsOf(tx, vault), input.grants);
 		await tx.vaultGrant.createMany({
 			data: input.grants.map((g) => ({
@@ -317,6 +334,10 @@ export function start(
 				name: input.name,
 				// One that does not come along is lost with the old key.
 				icon: input.icon ?? null,
+				folders: input.folders?.data ?? null,
+				...(input.folders?.dropped && {
+					foldersRevision: { increment: 1 },
+				}),
 				keyVersion: toVersion,
 				revision: { increment: 1 },
 				keyStale: false,
@@ -326,6 +347,17 @@ export function start(
 				rotationLink: input.link,
 			},
 		});
+		if (input.folders?.dropped) {
+			await record(tx, {
+				orgId: vault.ownerOrgId,
+				actorUserId: userId,
+				action: 'vault.folders.drop',
+				targetType: 'vault',
+				targetId: vaultId,
+				data: { vaultId, reason: 'unreadable' },
+				request,
+			});
+		}
 	});
 }
 
@@ -334,7 +366,7 @@ export function start(
 /// `conflicts`. A live item brings its new key, data and its whole history;
 /// a tombstone only moves to the new version. Content edits stay where they
 /// were (`editedAt`); the revision goes up. Only the rotating client's
-/// batches count as heartbeat. A stored org collection assignment
+/// batches count as heartbeat. A stored folder and org collection assignment
 /// (`orgMeta`) comes along under the new item key and keeps its revision,
 /// or goes with `dropped` (it did not open; audited); one missing, sent
 /// without a stored one or of another revision puts the item in `conflicts`.
@@ -724,8 +756,8 @@ export function complete(
 /// with its whole history and its org meta (or null); a page holds at most
 /// 50 items and `PAGE_BYTES`. `next` is the id to continue after, null on
 /// the last page. An org meta is always on its item's key version (both
-/// writes check it under the org lock), so it never makes an item pending.
-/// The attachments come with their metadata (to be re-sealed, see
+/// writes check it under the lock of a rotation), so it never makes an item
+/// pending. The attachments come with their metadata (to be re-sealed, see
 /// `resealAttachments`).
 export async function pendingItems(
 	userId: string,

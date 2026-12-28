@@ -13,7 +13,7 @@ import {
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 import { vaultDto } from 'utils/dto';
-import { conflict } from 'utils/revision';
+import { assertRevision, conflict } from 'utils/revision';
 import {
 	Prisma,
 	type Vault,
@@ -619,6 +619,44 @@ export async function update(
 	});
 	if (count === 0) throw await currentOrGone(id, access);
 	return { revision: revision + 1 };
+}
+
+/// Stores the vault's folder tree (`write`), sealed with the vault key
+/// `keyVersion` (409 RO-VER unless it is the vault's). `expected` is the
+/// tree's own revision, 0 while there never was one; the vault's stays.
+export async function putFolders(
+	userId: string,
+	id: string,
+	expected: number,
+	input: { data: string; keyVersion: number }
+) {
+	const access = await requireAccess(userId, id, 'write');
+	assertNotDataVault(access.vault);
+	return prisma.$transaction(async (tx) => {
+		// The locks of a rotation, in its order: the org lock, or the
+		// account key row and then the vault row of a private vault.
+		if (!access.orgId) {
+			await lockUserKey(tx, userId, false);
+			await tx.$queryRaw`SELECT id FROM Vault WHERE id = ${id} FOR UPDATE`;
+		}
+		// Both read the vault under these locks.
+		const { vault } = access.orgId
+			? await recheckLocked(tx, userId, access, 'write')
+			: await requireAccess(userId, id, 'write', tx);
+		await assertWritable(tx, scopeOf(vault));
+		if (input.keyVersion !== vault.keyVersion) {
+			throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
+		}
+		assertRevision(vault.foldersRevision, expected, {
+			data: vault.folders,
+			revision: vault.foldersRevision,
+		});
+		await tx.vault.update({
+			where: { id },
+			data: { folders: input.data, foldersRevision: expected + 1 },
+		});
+		return { revision: expected + 1 };
+	});
 }
 
 /// Only an empty vault goes: every item must be a tombstone. Its `vault_org`

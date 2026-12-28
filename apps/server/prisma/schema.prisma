@@ -371,6 +371,10 @@ model Vault {
   name                String        @db.Text
   /// The vault's picture (a data URL), sealed with the vault key like `name`.
   icon                String?       @db.Text
+  /// The vault's folder tree, sealed with the vault key like `name`, with its
+  /// own revision (0 while there never was one): a change leaves `revision`.
+  folders             String?       @db.MediumText
+  foldersRevision     Int           @default(0)
   keyVersion          Int           @default(1)
   travelSafe          Boolean       @default(false)
   approvalRequired    Boolean       @default(false)
@@ -552,8 +556,9 @@ model ItemUserMeta {
   @@id([userId, itemId])
 }
 
-/// Organisation data about an item of an org vault (collections ...), sealed
-/// with its item key `itemKeyVersion` (`wirevault/item-org-meta/v1`).
+/// Data about an item that everyone in its vault shares (its folder, org
+/// collections ...), sealed with its item key `itemKeyVersion`
+/// (`wirevault/item-org-meta/v1`). Not for items of data vaults.
 model ItemOrgMeta {
   itemId         String   @id @db.Char(36)
   item           Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)

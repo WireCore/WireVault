@@ -3,6 +3,7 @@ import prisma from '../../src/database';
 import * as folders from '../../src/services/FolderService';
 import * as items from '../../src/services/ItemService';
 import * as vaults from '../../src/services/VaultService';
+import { waitForStatement } from '../helpers/locks';
 
 const uuid = (n: number) =>
 	`0193a000-0000-7000-8000-${n.toString(16).padStart(12, '0')}`;
@@ -86,12 +87,47 @@ test('other user: 404; vault delete needs all items purged', async () => {
 	expect(await prisma.vault.count()).toBe(0);
 });
 
+test('a folder tree has its own revision; a rename leaves it', async () => {
+	const row = () => prisma.vault.findUniqueOrThrow({ where: { id: V } });
+	expect(await row()).toMatchObject({ folders: null, foldersRevision: 0 });
+	const put = (revision: number, data: string) =>
+		vaults.putFolders('u1', V, revision, { data, keyVersion: 1 });
+	expect(await put(0, 'wv1.xc20p.f.1')).toEqual({ revision: 1 });
+	await vaults.update('u1', V, 1, { name: 'wv1.xc20p.c.d' });
+	expect(await put(1, 'wv1.xc20p.f.2')).toEqual({ revision: 2 });
+	expect(await row()).toMatchObject({
+		folders: 'wv1.xc20p.f.2',
+		foldersRevision: 2,
+		revision: 2,
+	});
+	expect((await vaults.listForUser('u1'))[0]).toMatchObject({
+		folders: 'wv1.xc20p.f.2',
+		foldersRevision: 2,
+	});
+});
+
+test('a key version that changed while a folder write waited for a private vault → 409 RO-VER', async () => {
+	let written: Promise<unknown> | undefined;
+	await prisma.$transaction(async (tx) => {
+		await tx.vault.update({ where: { id: V }, data: { keyVersion: 2 } });
+		written = vaults
+			.putFolders('u1', V, 0, { data: 'wv1.xc20p.f.1', keyVersion: 1 })
+			.catch((error: unknown) => error);
+		await waitForStatement(tx, 'FROM Vault WHERE id = % FOR UPDATE');
+	});
+	expect(await written).toMatchObject({ status: 409, code: 'RO-VER' });
+	expect(
+		await prisma.vault.findUniqueOrThrow({ where: { id: V } })
+	).toMatchObject({ folders: null, foldersRevision: 0 });
+});
+
 test('folder subtree delete and item meta revisions', async () => {
-	await folders.create('u1', { id: uuid(10), name: 'a' });
-	await folders.create('u1', { id: uuid(11), name: 'b', parentId: uuid(10) });
-	await expect(
-		folders.update('u1', uuid(10), 1, { parentId: uuid(11) })
-	).rejects.toMatchObject({ code: 'F-CY' });
+	await prisma.folder.createMany({
+		data: [
+			{ id: uuid(10), userId: 'u1', name: 'a' },
+			{ id: uuid(11), userId: 'u1', name: 'b', parentId: uuid(10) },
+		],
+	});
 	await folders.remove('u1', uuid(10), 1);
 	const rows = await prisma.folder.findMany();
 	expect(rows.every((f) => f.deletedAt)).toBe(true);

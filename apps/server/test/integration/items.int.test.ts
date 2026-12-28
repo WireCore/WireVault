@@ -10,6 +10,7 @@ import {
 	sealItem,
 	sealItemKey,
 	sealUserData,
+	sealVaultFolders,
 	sealVaultName,
 	setupAccount,
 	wrapVaultKey,
@@ -213,11 +214,13 @@ test('zero knowledge: no table contains the marker plaintexts', async () => {
 		})
 	);
 	await ok(
-		call('POST', '/api/v1/folders', {
-			headers,
+		call('PUT', `/api/v1/vaults/${V}/folders`, {
+			headers: withIfMatch(headers, 0),
 			payload: {
-				id: F,
-				name: sealUserData(dk, 'folder', userId, F, markers.folder),
+				data: sealVaultFolders(vk, V, 1, {
+					folders: [{ id: F, parentId: null, name: markers.folder }],
+				}),
+				keyVersion: 1,
 			},
 		})
 	);

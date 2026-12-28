@@ -425,7 +425,7 @@ export async function purge(userId: string, id: string, revision: number) {
 			await tx.itemHistory.deleteMany({ where: { itemId: id } });
 			// Per-user metadata of a purged item is dead weight.
 			await tx.itemUserMeta.deleteMany({ where: { itemId: id } });
-			// Its org collection assignment too.
+			// Its folder and org collections too.
 			await tx.itemOrgMeta.deleteMany({ where: { itemId: id } });
 			await tx.itemGrant.deleteMany({ where: { itemId: id } });
 			// Last: it releases the owner's storage usage.
@@ -451,7 +451,7 @@ export async function purge(userId: string, id: string, revision: number) {
 /// org only as the export policy allows (403 IT-EXP); a trashed item not at
 /// all (409 IT-DEL). When the owner of the
 /// storage changes, the attachments' usage moves along and the item grants
-/// go; a new org drops the old org's collection assignment. The item key is
+/// go, and its folder and org collections (`ItemOrgMeta`). The item key is
 /// marked stale (a manager's client rotates it), except between private
 /// vaults of one owner.
 export async function move(
@@ -529,6 +529,7 @@ export async function move(
 			if (!sameOwner) {
 				await moveAttachmentUsage(tx, id, owner, newOwner, quota);
 				await tx.itemGrant.deleteMany({ where: { itemId: id } });
+				await tx.itemOrgMeta.deleteMany({ where: { itemId: id } });
 			}
 			// The source vault's readers hold the item key: a new one, as
 			// when a reader leaves a vault. Not between the own private
@@ -540,9 +541,6 @@ export async function move(
 					where: { id },
 					data: { keyStale: true },
 				});
-			}
-			if (from.orgId !== to.orgId) {
-				await tx.itemOrgMeta.deleteMany({ where: { itemId: id } });
 			}
 			for (const orgId of orgs) {
 				await record(tx, {
@@ -606,6 +604,7 @@ type ImportEntry = ItemFields & {
 	id: string;
 	trashed?: boolean;
 	meta?: string;
+	orgMeta?: { data: string; itemKeyVersion: number };
 	history?: { data: string; schemaVersion: number; itemKeyVersion: number }[];
 };
 
@@ -629,7 +628,21 @@ export async function importItems(
 			'item with history over 3.5 MiB'
 		);
 	}
+	if (
+		entries.some(
+			(e) => e.orgMeta && e.orgMeta.itemKeyVersion !== e.itemKeyVersion
+		)
+	) {
+		throw new HttpError(
+			400,
+			ErrorCodes.INVALID_PAYLOAD,
+			'orgMeta under another item key'
+		);
+	}
 	const access = await requireAccess(userId, vaultId, 'write');
+	if (access.vault.dataFor && entries.some((e) => e.orgMeta)) {
+		throw new HttpError(400, ErrorCodes.ITEM_ORG_META_DATA_VAULT);
+	}
 	const now = new Date();
 	try {
 		await prisma.$transaction(
@@ -682,6 +695,12 @@ export async function importItems(
 				);
 				for (const batch of batches(metas)) {
 					await tx.itemUserMeta.createMany({ data: batch });
+				}
+				const orgMetas = entries.flatMap((e) =>
+					e.orgMeta ? [{ itemId: e.id, ...e.orgMeta }] : []
+				);
+				for (const batch of batches(orgMetas)) {
+					await tx.itemOrgMeta.createMany({ data: batch });
 				}
 			},
 			{ timeout: 60_000 }

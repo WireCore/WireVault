@@ -135,6 +135,8 @@ test('a member with a membership key creates an org vault; with D36 on the orgGr
 		id,
 		name: SEALED,
 		icon: null,
+		folders: null,
+		foldersRevision: 0,
 		keyVersion: 1,
 		revision: 1,
 		role: 'manage',
@@ -184,6 +186,91 @@ test('a member with a membership key creates an org vault; with D36 on the orgGr
 	expect(
 		await prisma.vaultGrant.findMany({ where: { vaultId: off } })
 	).toMatchObject([{ granteeType: 'member', granteeId: ids.alice }]);
+});
+
+test('a writer changes the folder tree and everyone sees it; a reader is 403, a stranger 404; of two writers with the same revision one gets the other tree', async () => {
+	const { orgId, people, ids } = await setup('alice', 'bob', 'carol');
+	const { owner, alice, bob, carol } = people;
+	const V = await orgVault(alice, orgId);
+	expect((await grant(alice, V, ids.bob, 'write')).statusCode).toBe(201);
+	expect((await grant(alice, V, ids.carol, 'read')).statusCode).toBe(201);
+	const put = (
+		who: Who,
+		revision: number | null,
+		data = SEALED,
+		keyVersion = 1
+	) =>
+		api(
+			'PUT',
+			`/api/v1/vaults/${V}/folders`,
+			who,
+			{ data, keyVersion },
+			revision === null ? {} : { 'if-match': `"${revision}"` }
+		);
+	const code = async (r: ReturnType<typeof put>) => {
+		const response = await r;
+		return [response.statusCode, response.json().code];
+	};
+
+	expect(await code(put(bob, null))).toEqual([428, 'S-PR']);
+	expect(await code(put(carol, 0))).toEqual([403, 'A-NATR']);
+	expect(await code(put(await account('stranger'), 0))).toEqual([
+		404,
+		'VA-NF',
+	]);
+	expect(await code(put(bob, 0, SEALED, 2))).toEqual([409, 'RO-VER']);
+	const early = await put(bob, 1);
+	expect(early.statusCode).toBe(409);
+	expect(early.json()).toEqual({
+		code: 'S-CF',
+		current: { data: null, revision: 0 },
+	});
+
+	const first = await put(bob, 0);
+	expect(first.statusCode).toBe(200);
+	expect(first.headers.etag).toBe('"1"');
+	expect(first.json()).toEqual({ revision: 1 });
+
+	const trees = ['wv1.xc20p.CCCC.1111', 'wv1.xc20p.CCCC.2222'];
+	const both = await Promise.all([
+		put(alice, 1, trees[0]),
+		put(bob, 1, trees[1]),
+	]);
+	expect(both.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+	const won = trees[both.findIndex((r) => r.statusCode === 200)];
+	expect(both.find((r) => r.statusCode === 409)!.json()).toEqual({
+		code: 'S-CF',
+		current: { data: won, revision: 2 },
+	});
+
+	for (const who of [owner, carol]) {
+		expect((await sync(who)).vaults.find((v) => v.id === V)).toMatchObject({
+			folders: won,
+			foldersRevision: 2,
+			revision: 1,
+		});
+	}
+});
+
+test('a data vault has no folder tree (DV-OP)', async () => {
+	const alice = await account('alice');
+	const id = uuid7();
+	const created = await api('POST', '/api/v1/vaults', alice, {
+		id,
+		name: SEALED,
+		keyVersion: 1,
+		grant: { envelope: WRAP },
+		data: true,
+	});
+	expect(created.statusCode).toBe(201);
+	const put = await api(
+		'PUT',
+		`/api/v1/vaults/${id}/folders`,
+		alice,
+		{ data: SEALED, keyVersion: 1 },
+		{ 'if-match': '"0"' }
+	);
+	expect([put.statusCode, put.json().code]).toEqual([403, 'DV-OP']);
 });
 
 test('creating an org vault without org keys is 409 O-NK; without own membership key 409 M-NK', async () => {

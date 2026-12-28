@@ -160,6 +160,11 @@ test('a move between own private vaults wraps the item key anew and keeps data, 
 	});
 	expect(edited.statusCode).toBe(200);
 	expect((await upload(alice, itemId)).statusCode).toBe(201);
+	const place = await api('PUT', `/api/v1/items/${itemId}/org-meta`, alice, {
+		data: SEALED,
+		itemKeyVersion: 1,
+	});
+	expect(place.statusCode).toBe(200);
 	const before = await usage('user', alice.id);
 
 	const moved = await move(alice, itemId, to, 2);
@@ -184,6 +189,7 @@ test('a move between own private vaults wraps the item key anew and keeps data, 
 	// Between the own private vaults the item key stays as it is.
 	expect(item.keyStale).toBe(false);
 	expect(await usage('user', alice.id)).toBe(before);
+	expect(await prisma.itemOrgMeta.count({ where: { itemId } })).toBe(1);
 
 	const sync = await api('GET', '/api/v1/sync', alice);
 	expect(
@@ -277,7 +283,14 @@ test('the export policy holds for moves out of an org: members are refused, owne
 	).toBe(a);
 	// Into an org vault and back out again: into an org is no export.
 	const back = await createItem(bob, mine);
+	const place = await api('PUT', `/api/v1/items/${back}/org-meta`, bob, {
+		data: SEALED,
+		itemKeyVersion: 1,
+	});
+	expect(place.statusCode).toBe(200);
 	expect((await move(bob, back, a)).statusCode).toBe(200);
+	// Its place was one in bob's own vault.
+	expect(await prisma.itemOrgMeta.count({ where: { itemId: back } })).toBe(0);
 
 	const own = await privateVault(owner);
 	expect((await move(owner, itemId, own)).statusCode).toBe(200);

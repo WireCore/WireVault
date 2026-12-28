@@ -17,8 +17,9 @@ import {
 	pub,
 	uuid7,
 } from '../helpers/org';
+import { waitForStatement } from '../helpers/locks';
 
-/// Org collection assignments (phase 2d, task 3): per item of an org vault,
+/// Org collection assignments and folders of items: per item of a vault,
 /// sealed by the client with the item key; the server stores ciphertext and
 /// checks rights, revisions and the item key version.
 
@@ -234,18 +235,72 @@ test('reader without write gets 403', async () => {
 	expect(await prisma.itemOrgMeta.count()).toBe(0);
 });
 
-test('private vault item gets IOM-ORG', async () => {
-	const { owner } = await setup();
-	const created = await api('POST', '/api/v1/vaults', owner, {
-		id: uuid7(),
+async function privateItem(who: Who) {
+	const vaultId = uuid7();
+	const created = await api('POST', '/api/v1/vaults', who, {
+		id: vaultId,
 		name: SEALED,
 		keyVersion: 1,
 		grant: { envelope: WRAP },
 	});
 	expect(created.statusCode).toBe(201);
-	const own = await createItem(owner, created.json<{ id: string }>().id);
-	expect(codeOf(await putOrgMeta(owner, own))).toEqual([400, 'IOM-ORG']);
-	// An item of an org data vault: `dataVault.int.test.ts`.
+	return createItem(who, vaultId);
+}
+
+test('an item of a private vault takes org meta: revision, editedAt and history stay', async () => {
+	const { owner, bob } = await setup();
+	const id = await privateItem(owner);
+	const before = await prisma.item.findUniqueOrThrow({ where: { id } });
+
+	expect((await putOrgMeta(owner, id)).json()).toEqual({ revision: 1 });
+	expect((await putOrgMeta(owner, id, 1, { data: RESEALED })).json()).toEqual(
+		{ revision: 2 }
+	);
+	expect(codeOf(await putOrgMeta(owner, id, 1))).toEqual([409, 'S-CF']);
+	expect(
+		codeOf(await putOrgMeta(owner, id, 2, { itemKeyVersion: 2 }))
+	).toEqual([409, 'RO-VER']);
+	expect(codeOf(await putOrgMeta(bob, id, 2))).toEqual([404, 'IT-NF']);
+
+	expect(await prisma.item.findUniqueOrThrow({ where: { id } })).toEqual(
+		before
+	);
+	expect(await prisma.itemHistory.count({ where: { itemId: id } })).toBe(0);
+	expect(await orgMetas(owner)).toEqual([
+		{ itemId: id, data: RESEALED, itemKeyVersion: 1, revision: 2 },
+	]);
+	expect(await orgMetas(bob)).toEqual([]);
+});
+
+test('two first writes to a private item: exactly one wins', async () => {
+	const { owner } = await setup();
+	const id = await privateItem(owner);
+	const both = await Promise.all([
+		putOrgMeta(owner, id),
+		putOrgMeta(owner, id),
+	]);
+	expect(both.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+	expect(await prisma.itemOrgMeta.count()).toBe(1);
+});
+
+test('a private item rotated, moved or purged while the write waits for its row is not written', async () => {
+	const { owner, vaultId } = await setup();
+	for (const [data, expected] of [
+		[{ itemKeyVersion: 2 }, [409, 'RO-VER']],
+		[{ vaultId }, [404, 'IT-NF']],
+		[{ purgedAt: new Date() }, [404, 'IT-NF']],
+	] as const) {
+		const id = await privateItem(owner);
+		let written: ReturnType<typeof putOrgMeta> | undefined;
+		await prisma.$transaction(async (tx) => {
+			await tx.item.update({ where: { id }, data });
+			written = putOrgMeta(owner, id);
+			// Started now: a light request runs only once awaited.
+			void written.then(() => undefined);
+			await waitForStatement(tx, 'FROM Item WHERE id = % FOR UPDATE');
+		});
+		expect(codeOf(await written!)).toEqual(expected);
+	}
 	expect(await prisma.itemOrgMeta.count()).toBe(0);
 });
 

@@ -1,6 +1,5 @@
 import { beforeEach, expect, test } from 'vitest';
 import prisma from '../../src/database';
-import * as folders from '../../src/services/FolderService';
 import * as items from '../../src/services/ItemService';
 import * as vaults from '../../src/services/VaultService';
 
@@ -106,48 +105,34 @@ test('three batches import against the real DB; history pages out; a clash creat
 	expect(all.every((e) => e.itemId !== uuid(1001))).toBe(true);
 });
 
-test('two concurrent cross moves A→B and B→A: exactly one wins, never a cycle', async () => {
-	for (let round = 0; round < 8; round++) {
-		await prisma.folder.deleteMany();
-		const [a, b] = [uuid(10 + round * 2), uuid(11 + round * 2)];
-		await folders.create('u1', { id: a, name: 'a' });
-		await folders.create('u1', { id: b, name: 'b' });
-		const results = await Promise.allSettled([
-			folders.update('u1', a, 1, { parentId: b }),
-			folders.update('u1', b, 1, { parentId: a }),
-		]);
-		expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-		expect(results.find((r) => r.status === 'rejected')).toMatchObject({
-			reason: { code: expect.stringMatching(/^(F-CY|S-CF)$/) },
-		});
-		const rows = await prisma.folder.findMany();
-		expect(rows.filter((f) => f.parentId)).toHaveLength(1);
-	}
+test('an import brings the place of its items; one under another item key refuses the batch', async () => {
+	const orgMeta = { data: sym('o'), itemKeyVersion: 1 };
+	await items.importItems('u1', V, [entry(1, 0, { orgMeta }), entry(2)]);
+	expect(await prisma.itemOrgMeta.findMany()).toMatchObject([
+		{ itemId: uuid(1001), ...orgMeta, revision: 1 },
+	]);
+	await expect(
+		items.importItems('u1', V, [
+			entry(3),
+			entry(4, 0, { orgMeta: { ...orgMeta, itemKeyVersion: 2 } }),
+		])
+	).rejects.toMatchObject({ status: 400, code: 'V-IP' });
+	expect(await prisma.item.count()).toBe(2);
 });
 
-test('move or create under B racing remove of B: never a live folder under a deleted parent', async () => {
-	for (let round = 0; round < 8; round++) {
-		await prisma.folder.deleteMany();
-		const [a, b, c] = [
-			uuid(300 + round * 3),
-			uuid(301 + round * 3),
-			uuid(302 + round * 3),
-		];
-		await folders.create('u1', { id: a, name: 'a' });
-		await folders.create('u1', { id: b, name: 'b' });
-		await Promise.allSettled([
-			folders.update('u1', a, 1, { parentId: b }),
-			folders.create('u1', { id: c, name: 'c', parentId: b }),
-			folders.remove('u1', b, 1),
-		]);
-		const rows = await prisma.folder.findMany();
-		const deleted = new Set(
-			rows.filter((f) => f.deletedAt).map((f) => f.id)
-		);
-		for (const f of rows) {
-			if (!f.deletedAt && f.parentId) {
-				expect(deleted.has(f.parentId)).toBe(false);
-			}
-		}
-	}
+test('an import into a data vault takes no place', async () => {
+	const data = uuid(2);
+	await vaults.create('u1', 1, {
+		id: data,
+		name: sym('v'),
+		keyVersion: 1,
+		grant: { envelope: 'wv1.x25519-xc20p.a.b.c' },
+		data: true,
+	});
+	await expect(
+		items.importItems('u1', data, [
+			entry(1, 0, { orgMeta: { data: sym('o'), itemKeyVersion: 1 } }),
+		])
+	).rejects.toMatchObject({ status: 400, code: 'IOM-ORG' });
+	expect(await prisma.item.count()).toBe(0);
 });

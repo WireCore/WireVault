@@ -8,104 +8,13 @@ import { Prisma } from '../generated/prisma/client';
 
 const notFound = () => new HttpError(404, ErrorCodes.FOLDER_NOT_FOUND);
 
-type Db = Pick<typeof prisma, 'folder'>;
-
-const own = (userId: string, id: string, db: Db = prisma) =>
+const own = (userId: string, id: string, db: Prisma.TransactionClient) =>
 	db.folder.findFirst({ where: { id, userId, deletedAt: null } });
-
-/// A parent must be one of the user's own live folders.
-async function requireParent(db: Db, userId: string, parentId: string) {
-	if (!(await own(userId, parentId, db))) throw notFound();
-}
-
-/// Walks up from the new parent; meeting `id` on the way would close a loop.
-async function assertNoCycle(
-	db: Db,
-	userId: string,
-	id: string,
-	parentId: string
-) {
-	const seen = new Set<string>();
-	let next: string | null = parentId;
-	while (next && !seen.has(next)) {
-		if (next === id) throw new HttpError(400, ErrorCodes.FOLDER_CYCLE);
-		seen.add(next);
-		const folder: { parentId: string | null } | null =
-			await db.folder.findFirst({ where: { id: next, userId } });
-		next = folder?.parentId ?? null;
-	}
-}
-
-export async function create(
-	userId: string,
-	input: { id: string; name: string; parentId?: string | null }
-) {
-	try {
-		return await prisma.$transaction(async (tx) => {
-			// Same lock as update and remove: the parent must not be deleted
-			// between the check and the insert.
-			await tx.$queryRaw`SELECT id FROM User WHERE id = ${userId} FOR UPDATE`;
-			if (input.parentId) await requireParent(tx, userId, input.parentId);
-			if (await tx.folder.findUnique({ where: { id: input.id } })) {
-				throw new HttpError(409, ErrorCodes.FOLDER_EXISTS);
-			}
-			return dto(
-				await tx.folder.create({
-					data: {
-						id: input.id,
-						userId,
-						name: input.name,
-						parentId: input.parentId ?? null,
-					},
-				})
-			);
-		});
-	} catch (error) {
-		// A parallel create of the same id won the race.
-		if (
-			error instanceof Prisma.PrismaClientKnownRequestError &&
-			error.code === 'P2002'
-		) {
-			throw new HttpError(409, ErrorCodes.FOLDER_EXISTS);
-		}
-		throw error;
-	}
-}
-
-export async function update(
-	userId: string,
-	id: string,
-	revision: number,
-	input: { name?: string; parentId?: string | null }
-) {
-	return prisma.$transaction(async (tx) => {
-		// Two moves (A under B, B under A) must not both pass the cycle check
-		// on stale reads: the user row serializes a user's folder changes.
-		await tx.$queryRaw`SELECT id FROM User WHERE id = ${userId} FOR UPDATE`;
-		const folder = await own(userId, id, tx);
-		if (!folder) throw notFound();
-		assertRevision(folder.revision, revision, dto(folder));
-		if (input.parentId) {
-			await requireParent(tx, userId, input.parentId);
-			await assertNoCycle(tx, userId, id, input.parentId);
-		}
-		const { count } = await tx.folder.updateMany({
-			where: { id, userId, revision },
-			data: { ...input, revision: { increment: 1 } },
-		});
-		if (count === 0) {
-			const current = await own(userId, id, tx);
-			throw current ? conflict(dto(current)) : notFound();
-		}
-		return { revision: revision + 1 };
-	});
-}
 
 /// Marks the folder and all its subfolders deleted.
 export async function remove(userId: string, id: string, revision: number) {
 	await prisma.$transaction(async (tx) => {
-		// Lock first, so a concurrent move or create under the subtree is
-		// either seen by the walk below or waits for it.
+		// The user row serializes a user's folder removals.
 		await tx.$queryRaw`SELECT id FROM User WHERE id = ${userId} FOR UPDATE`;
 		const folder = await own(userId, id, tx);
 		if (!folder) throw notFound();

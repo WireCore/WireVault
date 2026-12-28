@@ -25,6 +25,9 @@ export const idParams = {
 /// A vault's picture: a data URL of at most 16 000 characters, sealed.
 export const MAX_SEALED_ICON = 22_000;
 
+/// A vault's sealed folder tree (384 KiB, the limit of the core).
+export const MAX_SEALED_FOLDERS = 393_216;
+
 /// Symmetric envelope `wv1.xc20p.<nonce>.<ciphertext>`.
 export const sealed = (maxLength: number) => ({
 	type: 'string',

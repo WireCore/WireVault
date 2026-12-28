@@ -23,6 +23,8 @@ const vault = {
 	id: V,
 	name: sym,
 	icon: null,
+	folders: null,
+	foldersRevision: 0,
 	keyVersion: 1,
 	travelSafe: false,
 	approvalRequired: false,
@@ -65,6 +67,12 @@ const routes: Route[] = [
 	],
 	['vault rename', 'PATCH', `/api/v1/vaults/${V}`, { name: sym }],
 	['vault picture removed', 'PATCH', `/api/v1/vaults/${V}`, { icon: null }],
+	[
+		'vault folders',
+		'PUT',
+		`/api/v1/vaults/${V}/folders`,
+		{ data: sym, keyVersion: 1 },
+	],
 	['vault delete', 'DELETE', `/api/v1/vaults/${V}`],
 	[
 		'item create',
@@ -83,8 +91,6 @@ const routes: Route[] = [
 	['item purge', 'DELETE', `/api/v1/items/${I}`],
 	['item history', 'GET', `/api/v1/items/${I}/history`],
 	['item meta', 'PUT', `/api/v1/items/${I}/meta`, { data: sym }],
-	['folder create', 'POST', '/api/v1/folders', { id: F, name: sym }],
-	['folder update', 'PUT', `/api/v1/folders/${F}`, { name: sym }],
 	['folder delete', 'DELETE', `/api/v1/folders/${F}`],
 ];
 
@@ -112,15 +118,13 @@ test.each(routes)(
 	}
 );
 
-// Folder create touches no foreign data (the parent case follows below).
-test.each(routes.slice(2).filter(([name]) => name !== 'folder create'))(
+test.each(routes.slice(2))(
 	'user B gets 404 on %s of user A’s data',
 	async (_name, method, url, payload) => {
 		loginAs('user-b');
 		grantAs(null);
 		prismaMock.item.findUnique.mockResolvedValue(item);
 		prismaMock.folder.findFirst.mockResolvedValue(null);
-		prismaMock.folder.findUnique.mockResolvedValue(null);
 		prismaMock.vault.findUnique.mockResolvedValue(null);
 		const response = await call(method, url, { payload, headers: ifMatch });
 		expect(response.statusCode).toBe(404);
@@ -176,6 +180,8 @@ test('vault rename conflict returns a VaultDto', async () => {
 		id: V,
 		name: sym,
 		icon: null,
+		folders: null,
+		foldersRevision: 0,
 		keyVersion: 1,
 		revision: 3,
 		role: 'manage',
@@ -238,6 +244,65 @@ test('data of exactly 270000 characters passes the schema', async () => {
 		payload: { id: I, ...itemBody, data },
 	});
 	expect(response.statusCode).toBe(404);
+});
+
+test('a folder tree of up to 384 KiB passes the folders and the rotation route, a longer one does not', async () => {
+	grantAs(null);
+	const tree = (length: number) => `wv1.xc20p.${'A'.repeat(length - 12)}.B`;
+	const put = (length: number) =>
+		call('PUT', `/api/v1/vaults/${V}/folders`, {
+			payload: { data: tree(length), keyVersion: 1 },
+			headers: { 'if-match': '"0"' },
+		});
+	expect((await put(393_216)).statusCode).toBe(404);
+	const longer = await put(393_217);
+	expect(longer.statusCode).toBe(400);
+	expect(longer.json().code).toBe('V-IP');
+
+	// With as many recipients as a rotation may have.
+	const start = (folders: unknown) =>
+		call('POST', `/api/v1/vaults/${V}/rotation`, {
+			payload: {
+				fromVersion: 1,
+				toVersion: 2,
+				name: sym,
+				link: sym,
+				folders,
+				grants: Array.from({ length: 1000 }, () => ({
+					granteeType: 'member',
+					granteeId: 'm'.repeat(64),
+					role: 'manage',
+					keyId: 1,
+					envelope: `wv1.x25519-xc20p.A.B.${'C'.repeat(491)}`,
+				})),
+			},
+		});
+	expect((await start({ data: tree(393_216), revision: 1 })).statusCode).toBe(
+		404
+	);
+	for (const folders of [
+		{ data: tree(393_217), revision: 1 },
+		{ data: sym, dropped: true, revision: 1 },
+		{ revision: 1 },
+		{ data: sym },
+		{ data: sym, revision: 0 },
+	]) {
+		expect((await start(folders)).statusCode).toBe(400);
+	}
+});
+
+test('the routes that created and changed a personal folder are gone', async () => {
+	for (const [method, url] of [
+		['POST', '/api/v1/folders'],
+		['PUT', `/api/v1/folders/${F}`],
+	] as const) {
+		const response = await call(method, url, {
+			payload: { id: F, name: sym },
+			headers: ifMatch,
+		});
+		expect(response.statusCode).toBe(404);
+		expect(response.json().code).toBe('NF');
+	}
 });
 
 test('sync returns tombstones without data and only the user’s own folders and metas', async () => {
@@ -333,14 +398,4 @@ test('meta PUT without If-Match while a meta exists → 409 S-CF with a MetaDto'
 		data: sym,
 		revision: 2,
 	});
-});
-
-test('folder create under another user’s parent → 404 F-NF', async () => {
-	loginAs('user-b');
-	prismaMock.folder.findFirst.mockResolvedValue(null);
-	const response = await call('POST', '/api/v1/folders', {
-		payload: { id: F, parentId: uuid(9), name: sym },
-	});
-	expect(response.statusCode).toBe(404);
-	expect(response.json().code).toBe('F-NF');
 });

@@ -10,10 +10,12 @@ import {
 	rotateItemKey,
 	rotateItems,
 	start,
+	type RotationFolders,
 	type RotationGrant,
 	type RotationItem,
 } from 'services/RotationService';
 import {
+	MAX_SEALED_FOLDERS,
 	MAX_SEALED_ICON,
 	id,
 	idParams,
@@ -144,6 +146,7 @@ export default (fastify: FastifyInstance) => {
 				toVersion: number;
 				name?: string;
 				icon?: string;
+				folders?: RotationFolders;
 				link?: string;
 				grants?: RotationGrant[];
 			};
@@ -151,6 +154,8 @@ export default (fastify: FastifyInstance) => {
 	>(
 		'/api/v1/vaults/:id/rotation',
 		{
+			// The folder tree next to 1000 grants.
+			bodyLimit: 2 * 1024 * 1024,
 			schema: {
 				params: idParams,
 				// `name`, `link` and `grants` start a rotation; without them it
@@ -161,6 +166,22 @@ export default (fastify: FastifyInstance) => {
 						toVersion: version,
 						name: sealed(512),
 						icon: sealed(MAX_SEALED_ICON),
+						// The folder tree under the new key, at the revision
+						// the client read; or `dropped`: it did not open.
+						folders: {
+							...objectOf(
+								{
+									data: sealed(MAX_SEALED_FOLDERS),
+									dropped: { const: true },
+									revision: { type: 'integer', minimum: 1 },
+								},
+								['revision']
+							),
+							oneOf: [
+								{ required: ['data'] },
+								{ required: ['dropped'] },
+							],
+						},
 						// The new vault key sealed under the old one.
 						link: sealed(512),
 						grants,
@@ -171,7 +192,9 @@ export default (fastify: FastifyInstance) => {
 		},
 		async (request, reply) => {
 			const { userId, keyId } = await requireUnlocked(request);
-			await start(userId, keyId, request.params.id, request.body);
+			await authRequest.run(request, () =>
+				start(userId, keyId, request.params.id, request.body)
+			);
 			return reply.status(204).send();
 		}
 	);

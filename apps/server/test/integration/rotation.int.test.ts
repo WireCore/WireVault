@@ -376,6 +376,117 @@ test('rotation start needs manage, the exact recipient set (RO-SET) and fromVers
 	});
 });
 
+test('a stored folder tree must come along at its revision (RO-FOLD, nothing changed) or be dropped (audited); an older key no longer writes it', async () => {
+	const { owner, bob, orgId, vaultId } = await setup();
+	const put = (revision: number, data: string, keyVersion: number) =>
+		api(
+			'PUT',
+			`/api/v1/vaults/${vaultId}/folders`,
+			bob,
+			{ data, keyVersion },
+			{ 'if-match': `"${revision}"` }
+		);
+	const body = async (fromVersion: number, folders?: unknown) => ({
+		fromVersion,
+		toVersion: fromVersion + 1,
+		name: RESEALED,
+		link: LINK,
+		grants: grantsFor(await recipientsOf(owner, vaultId)),
+		folders,
+	});
+	// None is stored: one that comes along belongs to another state.
+	expect(
+		codeOf(
+			await start(
+				owner,
+				vaultId,
+				await body(1, { data: RESEALED, revision: 1 })
+			)
+		)
+	).toEqual([409, 'RO-FOLD']);
+	expect((await put(0, SEALED, 1)).statusCode).toBe(200);
+	expect((await put(1, SEALED, 1)).statusCode).toBe(200);
+	expect((await info(owner, vaultId)).json()).toMatchObject({
+		folders: SEALED,
+		foldersRevision: 2,
+	});
+
+	const before = await vaultRow(vaultId);
+	const grants = await grantRows(vaultId);
+	for (const folders of [
+		undefined,
+		{ data: RESEALED, revision: 1 },
+		{ dropped: true, revision: 1 },
+	]) {
+		expect(
+			codeOf(await start(owner, vaultId, await body(1, folders)))
+		).toEqual([409, 'RO-FOLD']);
+	}
+	expect(await vaultRow(vaultId)).toEqual(before);
+	expect(await grantRows(vaultId)).toEqual(grants);
+
+	expect(
+		(
+			await start(
+				owner,
+				vaultId,
+				await body(1, { data: RESEALED, revision: 2 })
+			)
+		).statusCode
+	).toBe(204);
+	// No change of content: the revision stays.
+	expect(await vaultRow(vaultId)).toMatchObject({
+		keyVersion: 2,
+		folders: RESEALED,
+		foldersRevision: 2,
+	});
+	expect(codeOf(await put(2, SEALED, 1))).toEqual([409, 'RO-VER']);
+	expect((await put(2, SEALED, 2)).statusCode).toBe(200);
+	// Resuming needs no tree: it moved with the start.
+	expect(
+		(await start(owner, vaultId, { fromVersion: 1, toVersion: 2 }))
+			.statusCode
+	).toBe(204);
+	expect((await complete(owner, vaultId)).statusCode).toBe(204);
+
+	expect(
+		(
+			await start(
+				owner,
+				vaultId,
+				await body(2, { dropped: true, revision: 3 })
+			)
+		).statusCode
+	).toBe(204);
+	expect(await vaultRow(vaultId)).toMatchObject({
+		keyVersion: 3,
+		folders: null,
+		foldersRevision: 4,
+	});
+	expect(
+		await prisma.auditEvent.findMany({
+			where: { action: 'vault.folders.drop' },
+		})
+	).toMatchObject([
+		{
+			orgId,
+			actorUserId: owner.id,
+			targetType: 'vault',
+			targetId: vaultId,
+			data: { vaultId, reason: 'unreadable' },
+			ip: expect.any(String),
+		},
+	]);
+	// Without a tree the next one starts as before.
+	expect((await complete(owner, vaultId, 3)).statusCode).toBe(204);
+	expect((await start(owner, vaultId, await body(3))).statusCode).toBe(204);
+	expect(
+		await prisma.auditEvent.count({
+			where: { action: 'vault.folders.drop' },
+		})
+	).toBe(1);
+});
+
 test('org grant recipient with a stale org key or a team grant with a stale team key → RO-ORD', async () => {
 	const { owner, orgId, ownerId, vaultId } = await setup();
 	await prisma.orgKey.update({ where: { orgId }, data: { stale: true } });

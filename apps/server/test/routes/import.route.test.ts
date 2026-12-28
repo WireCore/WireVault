@@ -36,7 +36,15 @@ test('import creates items with history revisions 1..n, item revision n+1, trash
 	];
 	const response = await call('POST', url, {
 		payload: {
-			items: [entry(1, { history, trashed: true, meta: sym }), entry(2)],
+			items: [
+				entry(1, {
+					history,
+					trashed: true,
+					meta: sym,
+					orgMeta: { data: sym, itemKeyVersion: 1 },
+				}),
+				entry(2),
+			],
 		},
 	});
 	expect(response.statusCode).toBe(201);
@@ -66,6 +74,12 @@ test('import creates items with history revisions 1..n, item revision n+1, trash
 		([a]) => a.data
 	);
 	expect(metas).toEqual([{ userId: 'user-1', itemId: uuid(101), data: sym }]);
+	const places = prismaMock.itemOrgMeta.createMany.mock.calls.flatMap(
+		([a]) => a.data
+	);
+	expect(places).toEqual([
+		{ itemId: uuid(101), data: sym, itemKeyVersion: 1 },
+	]);
 });
 
 test('import batch with one existing id → 409 IT-EX and nothing created', async () => {
@@ -86,6 +100,7 @@ test('import over 100 items or with history over 100 → 400 V-IP', async () => 
 		{ items: [entry(1, { history: Array(101).fill(h) })] },
 		{ items: [entry(1, { history: [{ ...h, data: 'plain' }] })] },
 		{ items: [entry(1, { meta: 'plain' })] },
+		{ items: [entry(1, { orgMeta: { data: sym } })] },
 		{ items: 'x' },
 	];
 	for (const payload of bad) {

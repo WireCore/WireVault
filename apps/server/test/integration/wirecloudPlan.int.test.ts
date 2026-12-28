@@ -239,6 +239,14 @@ test('suspended org: read and export work, every listed write is 409 WC-SUS, rot
 				{ name: RESEALED },
 				ifMatch(1)
 			),
+		'vault folders': () =>
+			api(
+				'PUT',
+				`/api/v1/vaults/${vaultId}/folders`,
+				alice,
+				{ data: SEALED, keyVersion: 1 },
+				ifMatch(0)
+			),
 		'vault delete': () =>
 			api(
 				'DELETE',
@@ -319,14 +327,21 @@ test('suspended org: read and export work, every listed write is 409 WC-SUS, rot
 			})
 		).statusCode
 	).toBe(200);
+	const folderId = uuid7();
+	await prisma.folder.create({
+		data: { id: folderId, userId: alice.id, name: SEALED },
+	});
 	expect(
 		(
-			await api('POST', '/api/v1/folders', alice, {
-				id: uuid7(),
-				name: SEALED,
-			})
+			await api(
+				'DELETE',
+				`/api/v1/folders/${folderId}`,
+				alice,
+				undefined,
+				ifMatch(1)
+			)
 		).statusCode
-	).toBe(201);
+	).toBe(204);
 	const info = await api('GET', `/api/v1/vaults/${vaultId}/rotation`, alice);
 	expect(info.statusCode).toBe(200);
 	const recipients = info.json<{
@@ -408,6 +423,25 @@ test('suspended private: private writes 409, org writes fine', async () => {
 	expect(codeOf(await privateVault(alice))).toEqual(suspended('private'));
 	expect(codeOf(await postItem(alice, own))).toEqual(suspended('private'));
 	expect(codeOf(await trash(alice, itemId))).toEqual(suspended('private'));
+	expect(
+		codeOf(
+			await api(
+				'PUT',
+				`/api/v1/vaults/${own}/folders`,
+				alice,
+				{ data: SEALED, keyVersion: 1 },
+				ifMatch(0)
+			)
+		)
+	).toEqual(suspended('private'));
+	expect(
+		codeOf(
+			await api('PUT', `/api/v1/items/${itemId}/org-meta`, alice, {
+				data: SEALED,
+				itemKeyVersion: 1,
+			})
+		)
+	).toEqual(suspended('private'));
 	expect(codeOf(await importItems(alice, own, 2))).toEqual(
 		suspended('private')
 	);

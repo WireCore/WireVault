@@ -21,6 +21,7 @@ import {
 	setKeys,
 	uuid7,
 } from '../helpers/org';
+import { waitForStatement } from '../helpers/locks';
 
 /// Restoring the data of a sealed account key, deleting it, deleting a
 /// locked private vault and rotating the account key (phase 2c, task 4).
@@ -1050,4 +1051,149 @@ test('a private vault marked keyStale by rotate rotates start → items → comp
 	expect(await audits('vault.rotate')).toMatchObject([
 		{ orgId: null, actorUserId: me.id },
 	]);
+});
+
+test('a rotation of a private vault needs its folder tree and the place of its items', async () => {
+	const me = await user('me');
+	const vaultId = await privateVault(me);
+	const itemId = await item(me, vaultId);
+	const url = `/api/v1/vaults/${vaultId}`;
+	const folders = await api(
+		'PUT',
+		`${url}/folders`,
+		me,
+		{ data: SEALED, keyVersion: 1 },
+		{ 'if-match': '"0"' }
+	);
+	expect(folders.statusCode).toBe(200);
+	const place = await api('PUT', `/api/v1/items/${itemId}/org-meta`, me, {
+		data: SEALED,
+		itemKeyVersion: 1,
+	});
+	expect(place.statusCode).toBe(200);
+
+	const { recipients } = (await rotation(me, vaultId)).json<{
+		recipients: Record<string, unknown>[];
+	}>();
+	const start = (extra: object) =>
+		api('POST', `${url}/rotation`, me, {
+			fromVersion: 1,
+			toVersion: 2,
+			name: NEW_SEALED,
+			link: NEW_SEALED,
+			grants: recipients.map((r) => ({
+				...r,
+				envelope: NEW_WRAP,
+			})),
+			...extra,
+		});
+	expect(codeOf(await start({}))).toEqual([409, 'RO-FOLD']);
+	expect(
+		await prisma.vault.findUniqueOrThrow({ where: { id: vaultId } })
+	).toMatchObject({ keyVersion: 1, rotatingTo: null, folders: SEALED });
+	expect(
+		(await start({ folders: { data: NEW_SEALED, revision: 1 } })).statusCode
+	).toBe(204);
+
+	const pending = await api('GET', `${url}/rotation/items`, me);
+	expect(pending.json().items[0].orgMeta).toEqual({
+		data: SEALED,
+		itemKeyVersion: 1,
+		revision: 1,
+	});
+	const batch = (extra: object) =>
+		api('POST', `${url}/rotation/items`, me, {
+			items: [
+				{
+					id: itemId,
+					revision: 1,
+					itemKey: NEW_SEALED,
+					itemKeyVersion: 2,
+					vaultKeyVersion: 2,
+					data: NEW_SEALED,
+					history: [
+						{ revision: 1, data: NEW_SEALED, itemKeyVersion: 2 },
+					],
+					...extra,
+				},
+			],
+		});
+	expect((await batch({})).json()).toEqual({
+		conflicts: [itemId],
+		remaining: 1,
+	});
+	const orgMeta = { data: NEW_SEALED, itemKeyVersion: 2, revision: 1 };
+	expect((await batch({ orgMeta })).json()).toEqual({
+		conflicts: [],
+		remaining: 0,
+	});
+	expect(
+		await prisma.itemOrgMeta.findUniqueOrThrow({ where: { itemId } })
+	).toMatchObject(orgMeta);
+});
+
+test('a place written while a rotation batch of a private vault waits is a conflict, never overwritten', async () => {
+	const me = await user('me');
+	const vaultId = await privateVault(me);
+	const itemId = await item(me, vaultId);
+	const put = (revision: number, data: string) =>
+		api(
+			'PUT',
+			`/api/v1/items/${itemId}/org-meta`,
+			me,
+			{ data, itemKeyVersion: 1 },
+			revision ? { 'if-match': `"${revision}"` } : {}
+		);
+	expect((await put(0, SEALED)).statusCode).toBe(200);
+	await startVaultRotation(me, vaultId);
+
+	const CHANGED = 'wv1.xc20p.EEEE.FFFF';
+	let answers: Promise<{ statusCode: number; json: () => unknown }[]>;
+	await prisma.$transaction(
+		async (tx) => {
+			await tx.$queryRaw`SELECT id FROM Item WHERE id = ${itemId} FOR UPDATE`;
+			const written = put(1, CHANGED);
+			void written.then(() => undefined);
+			await waitForStatement(tx, 'FROM Item WHERE id = % FOR UPDATE');
+			const batch = api(
+				'POST',
+				`/api/v1/vaults/${vaultId}/rotation/items`,
+				me,
+				{
+					items: [
+						{
+							id: itemId,
+							revision: 1,
+							itemKey: NEW_SEALED,
+							itemKeyVersion: 2,
+							vaultKeyVersion: 2,
+							data: NEW_SEALED,
+							history: [
+								{
+									revision: 1,
+									data: NEW_SEALED,
+									itemKeyVersion: 2,
+								},
+							],
+							orgMeta: {
+								data: NEW_SEALED,
+								itemKeyVersion: 2,
+								revision: 1,
+							},
+						},
+					],
+				}
+			);
+			answers = Promise.all([written, batch]);
+			// Time for the batch to read what it can and wait for its lock.
+			await new Promise((resolve) => setTimeout(resolve, 500));
+		},
+		{ timeout: 20_000 }
+	);
+	const [written, batch] = await answers!;
+	expect(written.statusCode).toBe(200);
+	expect(batch.json()).toEqual({ conflicts: [itemId], remaining: 1 });
+	expect(
+		await prisma.itemOrgMeta.findUniqueOrThrow({ where: { itemId } })
+	).toMatchObject({ data: CHANGED, itemKeyVersion: 1, revision: 2 });
 });

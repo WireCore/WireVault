@@ -63,6 +63,7 @@ export type AuditAction =
 	| 'teamkey.grant'
 	| 'teamkey.rotate'
 	| 'vault.rotate'
+	| 'vault.folders.drop'
 	| 'item.orgmeta.drop'
 	| 'item.attachment.create'
 	| 'item.attachment.delete'
