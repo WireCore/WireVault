@@ -23,6 +23,10 @@ appId: net.wirecore.wirevault
 - tapOn:
       id: add-text
 # The added field's value (its id is a fresh UUID; `-label` is its name).
+- scrollUntilVisible:
+      element:
+          id: 'edit-[0-9a-f]{8}-[0-9a-f-]{27}'
+      direction: DOWN
 - tapOn:
       id: 'edit-[0-9a-f]{8}-[0-9a-f-]{27}'
 - inputText: Kundennummer 4711

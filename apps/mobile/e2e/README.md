@@ -77,7 +77,11 @@ and 8088) and, through the heavy lock, `apps/mobile/e2e/run.sh`.
 
 The vault flows (`vault/`) need items: `run.sh` writes them with
 `npx tsx apps/mobile/e2e/items.mjs mobile@example.com` (the client's stores
-in Node, core-wasm in process; it adds only what is missing). For the list
+in Node, core-wasm in process; it adds only what is missing and removes what
+a failed run of `vault/folders.yaml` left). Before that,
+`items.mjs mobile2@example.com org mobile@example.com Lese-Org` and
+`items.mjs mobile2@example.com reader mobile@example.com` give the account a
+vault "Lese-Tresor" of another organisation that it may only read. For the list
 speed, `items.mjs <email> bulk 10000` adds 10 000 logins to a vault "Masse".
 Phase 5 restarts the dev server in `wirecloud` mode (placeholder WireCloud
 settings) with the account's private area suspended, and back afterwards.
@@ -151,6 +155,7 @@ apps/mobile/e2e/perf/large-vault.sh later 3
 | `vault/open.yaml`         | a fresh connect, the master password, no fingerprint                                                                                                                                                                                                                                      |
 | `vault/list.yaml`         | M-Tresor: "Recently used" first, then all others with the line below the title                                                                                                                                                                                                            |
 | `vault/switch.yaml`       | M-Tresor-wechseln: a vault, favorites, a folder and a collection with their sublevels, all items                                                                                                                                                                                          |
+| `vault/folders.yaml`      | folders and collections made, assigned, renamed, moved and deleted, from the vault sheet, the editor and the entry; no actions in a vault with read right                                                                                                                                 |
 | `vault/search.yaml`       | M-Suche and M-Suche-leer: hits with their vault, by folder and collection, the type chips, nothing found, no concealed value found                                                                                                                                                        |
 | `vault/security.yaml`     | M-Sicherheit: the check on this device, leaked, weak, reused, expiring                                                                                                                                                                                                                    |
 | `vault/items.yaml`        | every type: labels and values, leak and expiry notes, hidden values shown and hidden, TOTP, SSH key with certificate and linked server, the Wi-Fi QR code                                                                                                                                 |

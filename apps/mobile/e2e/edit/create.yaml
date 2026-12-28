@@ -31,8 +31,10 @@ appId: net.wirecore.wirevault
 - extendedWaitUntil:
       visible: 'Strong.*'
       timeout: 20000
-- assertVisible: 'Paste the secret'
 - hideKeyboard
+- scrollUntilVisible:
+      element: 'Paste the secret'
+      direction: DOWN
 - tapOn:
       id: edit-save
 - extendedWaitUntil:

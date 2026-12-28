@@ -6,9 +6,11 @@
 //   npx tsx apps/mobile/e2e/items.mjs [email] bulk N  N more logins (list speed)
 //   … [email] extras   a custom type and a note with two attachments (Task 8)
 //   … [email] change TITLE FIELD VALUE   a change made elsewhere (conflict)
-//   … [email] org OTHER   an org with OTHER, the logins "Teilen-Test" and
+//   … [email] org OTHER [NAME]   an org with OTHER, the logins "Teilen-Test" and
 //                         "Org-Teilen-Test" shared with nobody; prints OTHER's
 //                         key fingerprints (Task 9)
+//   … [email] reader OTHER   a vault which OTHER may only read, with a folder and
+//                         the login "Nur-Lesen-Test" (after `org OTHER Lese-Org`)
 //   … [email] autofill   the login "Autofill-Test" for localhost:8088 (Task 10),
 //                         without passkeys; no login "localhost" (Task 11)
 import { execFileSync } from 'node:child_process';
@@ -123,9 +125,12 @@ async function vaultNamed(name) {
 	return items.vaults.find((v) => v.name === name).id;
 }
 
-/// A folder of the private vault, in folder `parentId`.
-async function folderNamed(name, parentId = null) {
-	const vault = items.vaults.find((v) => !v.orgId);
+/// A folder of vault `vault` (the private one), in folder `parentId`.
+async function folderNamed(
+	name,
+	parentId = null,
+	vault = items.vaults.find((v) => !v.orgId)
+) {
 	const found = vault.folders.find(
 		(f) => f.name === name && f.parentId === parentId
 	);
@@ -228,7 +233,7 @@ if (mode === 'org') {
 	// start shared with nobody. Prints OTHER's account key fingerprint
 	// (FINGERPRINT) and membership key fingerprint (MEMBER_FINGERPRINT).
 	const other = process.argv[4] ?? 'mobile2@example.com';
-	const ORG = 'Mobil-Org';
+	const ORG = process.argv[5] ?? 'Mobil-Org';
 	const orgs = useOrgsStore();
 	let orgId = orgs.orgs.find((o) => o.name === ORG)?.id;
 	if (!orgId) orgId = await orgs.createOrg(ORG);
@@ -236,9 +241,12 @@ if (mode === 'org') {
 	await orgs.afterSync();
 	const proven = (action) => useVaultStore().withProof(action);
 	const people = () => proven(() => api.people());
-	let person = (await people()).find((p) => p.email === other);
+	const member = async () =>
+		(await proven(() => orgApi.listMembers(orgId))).find(
+			(m) => m.email === other
+		);
 	let invitation = '-';
-	if (!person) {
+	if (!(await member())) {
 		// An invitation of an earlier, cut run still stands.
 		const open = (await proven(() => orgApi.listInvitations(orgId))).find(
 			(i) => i.email === other && i.status === 'pending'
@@ -255,17 +263,13 @@ if (mode === 'org') {
 		invitation = open?.id ?? invited.data.id;
 	}
 	// Accepting and the membership key need OTHER's own unlocked session.
-	const member = async () =>
-		(await proven(() => orgApi.listMembers(orgId))).find(
-			(m) => m.email === other
-		);
 	if (invitation !== '-' || !(await member())?.key)
 		execFileSync(
 			'npx',
 			['tsx', fileURLToPath(import.meta.url), other, 'join', invitation],
 			{ stdio: 'inherit' }
 		);
-	person = (await people()).find((p) => p.email === other);
+	const person = (await people()).find((p) => p.email === other);
 	const memberKey = (await member())?.key;
 	if (!person?.key || !memberKey) throw new Error(`${other} has no keys`);
 	await items.load();
@@ -302,6 +306,28 @@ if (mode === 'org') {
 	const print = async (key) => cryptoApi.fingerprint(api.fromB64(key));
 	console.log(`FINGERPRINT=${await print(person.key.publicKey)}`);
 	console.log(`MEMBER_FINGERPRINT=${await print(memberKey.publicKey)}`);
+	process.exit(0);
+}
+
+if (mode === 'reader') {
+	const { id: orgId } = useOrgsStore().orgs.find(
+		(o) => o.name === 'Lese-Org'
+	);
+	await useOrgsStore().afterSync();
+	const found = () => items.vaults.find((v) => v.name === 'Lese-Tresor');
+	if (!found()) {
+		await items.createVault('Lese-Tresor', orgId);
+		const members = await useVaultStore().withProof(() =>
+			orgApi.listMembers(orgId)
+		);
+		const other = members.find((m) => m.email === process.argv[4]);
+		await items.grant(found().id, other.memberId, 'read');
+		const folder = await folderNamed('Archiv', null, found());
+		const draft = await items.create('login', found().id);
+		draft.item.title = 'Nur-Lesen-Test';
+		await items.placeItem((await items.save(draft, draft.item)).id, folder);
+	}
+	console.log(`reader vault for ${process.argv[4]}`);
 	process.exit(0);
 }
 
@@ -425,6 +451,21 @@ if (mode === 'autofill') {
 	console.log(`autofill items for ${email}`);
 	process.exit(0);
 }
+
+// What vault/folders.yaml makes, left by an earlier run that failed: gone.
+for (const e of [...items.items.values()])
+	if (e.item.title === 'Ordner-Test') {
+		if (!e.deletedAt) await items.trash(e.id);
+		await items.purge(e.id);
+	}
+for (const c of useDataStore().collectionNodes({ kind: 'user' }))
+	if (['Testkunden', 'Stammkunden', 'Nord', 'Norden'].includes(c.name))
+		await useDataStore().deleteCollection({ kind: 'user' }, c.id);
+await items.changeFolders(items.vaults.find((v) => !v.orgId).id, (list) =>
+	list.filter(
+		(f) => !['Testnetz', 'Heimnetz', 'Router', 'Keller'].includes(f.name)
+	)
+);
 
 const privat = items.vaults.find((v) => !v.orgId).id;
 const infra = await vaultNamed('Infrastruktur');

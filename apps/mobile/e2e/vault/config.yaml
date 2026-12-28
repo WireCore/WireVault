@@ -6,6 +6,7 @@ executionOrder:
         - open
         - list
         - switch
+        - folders
         - search
         - security
         - items

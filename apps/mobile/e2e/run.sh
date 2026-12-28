@@ -132,9 +132,13 @@ flows switch
 fi
 
 # 4. Reading the vault (Task 7): items of every type for the first account
-# (items.mjs adds what is missing), then the vault flows; they connect only
-# if the app is not connected (after phase 3).
+# (items.mjs adds what is missing) and an org vault it may only read, then the
+# vault flows; they connect only if the app is not connected (after phase 3).
 if [ "$from" -le 4 ] && [ "$to" -ge 4 ]; then
+	docker exec -w /workspace wirevault_mobile_dev npx tsx apps/mobile/e2e/items.mjs \
+		mobile2@example.com org mobile@example.com Lese-Org >/dev/null
+	docker exec -w /workspace wirevault_mobile_dev npx tsx apps/mobile/e2e/items.mjs \
+		mobile2@example.com reader mobile@example.com
 	docker exec -w /workspace wirevault_mobile_dev npx tsx apps/mobile/e2e/items.mjs mobile@example.com
 	# Other accounts' sessions end, so a connect signs the browser in as the first.
 	sql "DELETE FROM Session WHERE userId <> (SELECT id FROM User WHERE email = 'mobile@example.com')"

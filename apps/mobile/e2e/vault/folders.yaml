@@ -1,0 +1,308 @@
+# Folders and collections made, assigned, renamed, moved and deleted on the
+# phone; the entry stays. In a vault with read right the actions are missing.
+# Leftovers of a failed run are removed by items.mjs.
+appId: net.wirecore.wirevault
+---
+- tapOn:
+      id: vault-switch
+- tapOn:
+      id: folder-new
+- assertVisible: 'New folder'
+- assertVisible: 'Vault: Privat'
+- assertVisible: 'Inside folder: Top level'
+# An empty name is refused.
+- tapOn:
+      id: node-save
+- assertVisible: 'Enter a name.'
+- tapOn:
+      id: node-name
+- inputText: Testnetz
+- tapOn:
+      id: node-save
+- extendedWaitUntil:
+      visible: 'Folder Privat / Testnetz, 0'
+      timeout: 15000
+- tapOn: 'Actions for folder Privat / Testnetz'
+- tapOn: 'Create subfolder'
+- assertVisible: 'Inside folder: Testnetz'
+- tapOn:
+      id: node-name
+- inputText: Router
+- tapOn:
+      id: node-save
+- extendedWaitUntil:
+      visible:
+          id: scope-folder-Privat / Testnetz / Router
+      timeout: 15000
+# A new entry starts in the open folder.
+- tapOn:
+      id: scope-folder-Privat / Testnetz / Router
+- tapOn:
+      id: vault-new
+- tapOn:
+      id: type-login
+- extendedWaitUntil:
+      visible: 'Folder: Testnetz / Router'
+      timeout: 30000
+- tapOn:
+      id: edit-title
+- inputText: Ordner-Test
+- hideKeyboard
+- tapOn:
+      id: edit-save
+- extendedWaitUntil:
+      visible: 'Privat › Testnetz › Router'
+      timeout: 40000
+# A collection made at the entry takes it in.
+- scrollUntilVisible:
+      element:
+          id: item-collections
+      direction: DOWN
+- tapOn: 'Collections: None'
+- tapOn:
+      id: collection-new
+- tapOn:
+      id: node-name
+- inputText: Testkunden
+- tapOn:
+      id: node-save
+- extendedWaitUntil:
+      visible:
+          id: assign-Testkunden
+          checked: true
+      timeout: 15000
+- back
+- assertVisible: 'Collections: Testkunden'
+- tapOn:
+      id: item-back
+- extendedWaitUntil:
+      visible:
+          id: item-Ordner-Test
+      timeout: 10000
+# Renamed and moved: the entry goes along.
+- tapOn:
+      id: vault-switch
+- tapOn: 'Actions for folder Privat / Testnetz'
+- tapOn: 'Rename'
+- tapOn:
+      id: node-name
+- eraseText: 20
+- inputText: Heimnetz
+- tapOn:
+      id: node-save
+- extendedWaitUntil:
+      visible: 'Folder Privat / Heimnetz / Router, 1'
+      timeout: 15000
+- tapOn: 'Actions for folder Privat / Heimnetz'
+- tapOn: 'Move'
+- tapOn:
+      id: node-parent
+- assertVisible:
+      id: node-parent-Arbeit
+# Never into itself or one below it.
+- assertNotVisible:
+      id: 'node-parent-Heimnetz.*'
+- tapOn:
+      id: node-parent-Arbeit
+- tapOn:
+      id: node-save
+- extendedWaitUntil:
+      visible: 'Folder Privat / Arbeit / Heimnetz / Router, 1'
+      timeout: 15000
+# The same with collections.
+- scrollUntilVisible:
+      element:
+          id: more-collection-Testkunden
+      direction: DOWN
+- tapOn: 'Actions for collection Testkunden'
+- tapOn: 'Create collection below'
+- tapOn:
+      id: node-name
+- inputText: Nord
+- tapOn:
+      id: node-save
+- scrollUntilVisible:
+      element:
+          id: more-collection-Testkunden / Nord
+      direction: DOWN
+- tapOn: 'Actions for collection Testkunden / Nord'
+- tapOn: 'Rename'
+- tapOn:
+      id: node-name
+- eraseText: 20
+- inputText: Norden
+- tapOn:
+      id: node-save
+- extendedWaitUntil:
+      visible: 'Collection Testkunden / Norden, 0'
+      timeout: 15000
+- tapOn: 'Actions for collection Testkunden / Norden'
+- tapOn: 'Move'
+- tapOn:
+      id: node-parent
+- tapOn:
+      id: node-parent-Top level
+- tapOn:
+      id: node-save
+- scrollUntilVisible:
+      element: 'Collection Norden, 0'
+      direction: UP
+# Assigned and taken out at the entry.
+- tapOn:
+      id: scope-collection-Testkunden
+- tapOn:
+      id: item-Ordner-Test
+- scrollUntilVisible:
+      element:
+          id: item-collections
+      direction: DOWN
+- tapOn:
+      id: item-collections
+- tapOn:
+      id: assign-Norden
+- extendedWaitUntil:
+      visible:
+          id: assign-Norden
+          checked: true
+      timeout: 15000
+- tapOn:
+      id: assign-Testkunden
+- extendedWaitUntil:
+      visible:
+          id: assign-Testkunden
+          checked: false
+      timeout: 15000
+- back
+- assertVisible: 'Collections: Norden'
+# Only the folder changed: the entry has no older version.
+- tapOn:
+      id: item-edit
+- extendedWaitUntil:
+      visible: 'Folder: Arbeit / Heimnetz / Router'
+      timeout: 30000
+- tapOn:
+      id: edit-folder
+- tapOn:
+      id: choose-folder-New folder
+- tapOn:
+      id: node-name
+- inputText: Keller
+- tapOn:
+      id: node-save
+- extendedWaitUntil:
+      visible: 'Folder: Arbeit / Heimnetz / Router / Keller'
+      timeout: 15000
+- tapOn:
+      id: edit-cancel
+- assertVisible: 'Discard changes?'
+- tapOn: 'Keep editing'
+- tapOn:
+      id: edit-save
+- extendedWaitUntil:
+      visible: 'Privat › Arbeit › Heimnetz › Router › Keller'
+      timeout: 40000
+- tapOn:
+      id: item-back
+# Deleted with their sublevels; the entry stays.
+- tapOn:
+      id: vault-switch
+- scrollUntilVisible:
+      element:
+          id: more-collection-Norden
+      direction: DOWN
+- tapOn: 'Actions for collection Norden'
+- tapOn: 'Delete'
+- assertVisible: '“Norden” is deleted. The items are kept.'
+- tapOn:
+      id: node-save
+- extendedWaitUntil:
+      notVisible:
+          id: scope-collection-Norden
+      timeout: 15000
+- scrollUntilVisible:
+      element:
+          id: more-collection-Testkunden
+      direction: DOWN
+- tapOn: 'Actions for collection Testkunden'
+- tapOn: 'Delete'
+- tapOn:
+      id: node-save
+- extendedWaitUntil:
+      notVisible:
+          id: scope-collection-Testkunden
+      timeout: 15000
+- scrollUntilVisible:
+      element:
+          id: more-folder-Privat / Arbeit / Heimnetz
+      direction: UP
+- tapOn:
+      id: scope-folder-Privat / Arbeit / Heimnetz
+- extendedWaitUntil:
+      visible:
+          id: item-Ordner-Test
+      timeout: 10000
+- tapOn:
+      id: vault-switch
+- scrollUntilVisible:
+      element:
+          id: more-folder-Privat / Arbeit / Heimnetz
+      direction: DOWN
+- tapOn: 'Actions for folder Privat / Arbeit / Heimnetz'
+- tapOn: 'Delete'
+- assertVisible: '“Heimnetz” and 2 subfolders are deleted. The items are kept.'
+- tapOn:
+      id: node-save
+- extendedWaitUntil:
+      notVisible:
+          id: scope-folder-Privat / Arbeit / Heimnetz
+      timeout: 15000
+- back
+# The list falls back to the vault.
+- assertVisible: 'Privat'
+- scrollUntilVisible:
+      element:
+          id: item-Ordner-Test
+      direction: DOWN
+# Read right: the folder shows, without actions; own collections still work.
+- scrollUntilVisible:
+      element:
+          id: vault-search
+      direction: UP
+- tapOn:
+      id: vault-switch
+- scrollUntilVisible:
+      element:
+          id: scope-folder-Lese-Tresor / Archiv
+      direction: DOWN
+- assertNotVisible:
+      id: more-folder-Lese-Tresor / Archiv
+- tapOn:
+      id: scope-folder-Lese-Tresor / Archiv
+- tapOn:
+      id: item-Nur-Lesen-Test
+- extendedWaitUntil:
+      visible:
+          id: item-view
+      timeout: 10000
+- assertVisible: 'Lese-Tresor › Archiv.*'
+- assertNotVisible:
+      id: item-edit
+- scrollUntilVisible:
+      element:
+          id: item-collections
+      direction: DOWN
+- tapOn:
+      id: item-collections
+- assertVisible:
+      id: assign-Kunden
+- back
+- tapOn:
+      id: item-back
+- tapOn:
+      id: vault-switch
+- scrollUntilVisible:
+      element:
+          id: scope-All items
+      direction: UP
+- tapOn:
+      id: scope-All items
