@@ -1108,7 +1108,10 @@ test('generates passwords in registration and change forms and offers exactly th
 			await expect(menu('save-user')).toHaveText(`fay@${host}`);
 			await press(menu('save-confirm'));
 			await expect(menu('save-dialog')).toHaveCount(0);
-			worker = context.serviceWorkers().at(-1)!;
+			// Not the web app's (its reload handover).
+			worker = context
+				.serviceWorkers()
+				.findLast((w) => w.url().startsWith('chrome-extension:'))!;
 			await expect(await stored(host, host)).toHaveValue(value);
 		}
 		expect(errors).toEqual([]);
