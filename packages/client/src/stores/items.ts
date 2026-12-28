@@ -7,6 +7,7 @@ import * as attachmentApi from '../lib/attachmentApi';
 import { downloadOpened } from '../lib/attachmentDownload';
 import { ApiError, errorCode } from '../lib/errors';
 import { safeFileName } from '../lib/fileName';
+import { isImageData } from '../lib/imageData';
 import { unreachable } from '../lib/offlineCache';
 import {
 	pendingStore,
@@ -82,6 +83,8 @@ export type UploadProgress = (
 export type VaultInfo = {
 	id: string;
 	name: string;
+	// The picture, a data URL.
+	icon?: string | null;
 	role: string;
 	revision: number;
 	keyVersion: number;
@@ -337,7 +340,8 @@ export const useItemsStore = defineStore('items', () => {
 			key?: { publicKey: Uint8Array; keyId: number };
 			team?: { id: string; publicKey: Uint8Array; keyId: number };
 		},
-		data = false
+		data = false,
+		icon?: string | null
 	) {
 		const id = uuidv7();
 		const key = await crypto.newSymmetricKey();
@@ -354,6 +358,14 @@ export const useItemsStore = defineStore('items', () => {
 						FIRST_VERSION,
 						name
 					),
+					...(icon && {
+						icon: await crypto.sealVaultIcon(
+							key,
+							id,
+							FIRST_VERSION,
+							icon
+						),
+					}),
 					keyVersion: FIRST_VERSION,
 					grant: await wrap(recipient),
 					...(org && { orgId: org.id }),
@@ -384,8 +396,19 @@ export const useItemsStore = defineStore('items', () => {
 
 	/// A new vault, private or of `orgId`, then a reload. With D36 on, the org
 	/// key gets a grant too.
-	async function createVault(name: string, orgId?: string) {
-		if (!orgId) await newVault(name, vault().unlockedKeys().publicKey);
+	async function createVault(
+		name: string,
+		orgId?: string,
+		icon?: string | null
+	) {
+		if (!orgId)
+			await newVault(
+				name,
+				vault().unlockedKeys().publicKey,
+				undefined,
+				false,
+				icon
+			);
 		else {
 			const org = useOrgsStore().orgs.find((o) => o.id === orgId);
 			const own = useOrgsStore().membershipHandle(orgId);
@@ -393,15 +416,21 @@ export const useItemsStore = defineStore('items', () => {
 			if (!org || own === undefined || orgKey === undefined)
 				throw new Error('ORG_NOT_READY');
 			// The own grant goes to the opened membership key, not the sync's.
-			await newVault(name, await crypto.publicKeyOf(own), {
-				id: orgId,
-				key: orgKey
-					? {
-							publicKey: fromB64(orgKey.publicKey),
-							keyId: orgKey.keyId,
-						}
-					: undefined,
-			});
+			await newVault(
+				name,
+				await crypto.publicKeyOf(own),
+				{
+					id: orgId,
+					key: orgKey
+						? {
+								publicKey: fromB64(orgKey.publicKey),
+								keyId: orgKey.keyId,
+							}
+						: undefined,
+				},
+				false,
+				icon
+			);
 		}
 		await load();
 	}
@@ -511,20 +540,35 @@ export const useItemsStore = defineStore('items', () => {
 		);
 	}
 
-	async function renameVault(id: string, name: string) {
+	/// A new name, a new picture (null: none) or both.
+	async function updateVault(
+		id: string,
+		change: { name?: string; icon?: string | null }
+	) {
 		const info = vaults.value.find((v) => v.id === id);
 		if (!info) throw new Error('VAULT_NOT_FOUND');
 		const key = writeKey(id);
-		const sealed = await crypto.sealVaultName(
-			key.handle,
-			id,
-			key.version,
-			name
-		);
+		const body: typeof change = {};
+		if (change.name !== undefined)
+			body.name = await crypto.sealVaultName(
+				key.handle,
+				id,
+				key.version,
+				change.name
+			);
+		if (change.icon !== undefined)
+			body.icon =
+				change.icon &&
+				(await crypto.sealVaultIcon(
+					key.handle,
+					id,
+					key.version,
+					change.icon
+				));
 		const { revision } = await proven(() =>
-			api.renameVault(id, info.revision, sealed)
+			api.updateVault(id, info.revision, body)
 		);
-		Object.assign(info, { name, revision });
+		Object.assign(info, { ...change, revision });
 	}
 
 	async function deleteVault(id: string) {
@@ -681,6 +725,15 @@ export const useItemsStore = defineStore('items', () => {
 			? navigator.locks.request('wirevault-default-vault', action)
 			: action();
 
+	/// A picture that does not open, or is none, is left out.
+	async function openIcon(key: number, v: VaultDto) {
+		if (!v.icon) return null;
+		const icon = await crypto
+			.openVaultIcon(key, v.id, v.keyVersion, v.icon)
+			.catch(() => '');
+		return isImageData(icon) ? icon : null;
+	}
+
 	/// Syncs and opens everything. `afterSync: false` leaves the writes that
 	/// follow a sync (key creation, key requests, purging the trash) to
 	/// another context: the extension's popup leaves them to its background.
@@ -777,6 +830,7 @@ export const useItemsStore = defineStore('items', () => {
 						name: await crypto
 							.openVaultName(vk, v.id, v.keyVersion, v.name)
 							.catch(() => translate('vault.unreadableName')),
+						icon: await openIcon(vk, v),
 						role: v.role,
 						revision: v.revision,
 						keyVersion: v.keyVersion,
@@ -1127,6 +1181,9 @@ export const useItemsStore = defineStore('items', () => {
 		shared.value = next.shared;
 		staleItems.value = next.staleItems;
 		wirecloud.value = data.wirecloud ?? null;
+		// Apps without a better-auth session learn the account's picture here.
+		const account = useSessionStore().user;
+		if (account && data.image !== undefined) account.image = data.image;
 		pending.value = waiting;
 		if (collided) conflicts.value = new Map(collided);
 		// Start and unlock: what waits goes out.
@@ -2612,7 +2669,7 @@ export const useItemsStore = defineStore('items', () => {
 		createDataVault,
 		putRecord,
 		purgeRecord,
-		renameVault,
+		updateVault,
 		deleteVault,
 		deleteLockedVault,
 		grant,

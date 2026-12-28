@@ -6,11 +6,18 @@ import {
 	clearExposure,
 	create,
 	remove,
-	rename,
 	type Role,
+	update,
 } from 'services/VaultService';
 import { parseIfMatch } from 'utils/revision';
-import { id, idParams, sealed, version, wrapped } from 'utils/schemas';
+import {
+	id,
+	idParams,
+	MAX_SEALED_ICON,
+	sealed,
+	version,
+	wrapped,
+} from 'utils/schemas';
 
 const envelope = {
 	type: 'object',
@@ -34,6 +41,7 @@ export default (fastify: FastifyInstance) => {
 		Body: {
 			id: string;
 			name: string;
+			icon?: string;
 			keyVersion: number;
 			grant: { envelope: string };
 			orgId?: string;
@@ -52,6 +60,7 @@ export default (fastify: FastifyInstance) => {
 					properties: {
 						id,
 						name: sealed(512),
+						icon: sealed(MAX_SEALED_ICON),
 						keyVersion: { type: 'integer', enum: [1] },
 						// Without `orgId` a private vault and `grant` is wrapped
 						// to the user's key; with it `grant` is wrapped to the
@@ -95,27 +104,34 @@ export default (fastify: FastifyInstance) => {
 		}
 	);
 
-	fastify.patch<{ Params: { id: string }; Body: { name: string } }>(
+	fastify.patch<{
+		Params: { id: string };
+		Body: { name?: string; icon?: string | null };
+	}>(
 		'/api/v1/vaults/:id',
 		{
 			schema: {
 				params: idParams,
 				body: {
 					type: 'object',
-					required: ['name'],
+					minProperties: 1,
 					additionalProperties: false,
-					properties: { name: sealed(512) },
+					properties: {
+						name: sealed(512),
+						// null removes the picture.
+						icon: { ...sealed(MAX_SEALED_ICON), nullable: true },
+					},
 				},
 			},
 		},
 		async (request, reply) => {
 			const userId = await requireUnlockedUser(request);
 			const revision = parseIfMatch(request.headers['if-match']);
-			const result = await rename(
+			const result = await update(
 				userId,
 				request.params.id,
 				revision,
-				request.body.name
+				request.body
 			);
 			return withEtag(reply, result.revision).send(result);
 		}

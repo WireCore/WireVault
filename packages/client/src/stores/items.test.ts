@@ -24,6 +24,8 @@ const crypto = vi.hoisted(() => ({
 	wrapVaultKey: vi.fn(),
 	unwrapVaultKey: vi.fn(),
 	openVaultName: vi.fn(),
+	openVaultIcon: vi.fn(),
+	sealVaultIcon: vi.fn(),
 	openItemKey: vi.fn(),
 	openItem: vi.fn(),
 	openDataRecord: vi.fn(),
@@ -78,7 +80,7 @@ const api = vi.hoisted(() => ({
 	createFolder: vi.fn(),
 	itemHistory: vi.fn(),
 	createGrant: vi.fn(),
-	renameVault: vi.fn(),
+	updateVault: vi.fn(),
 	deleteVault: vi.fn(),
 	people: vi.fn(),
 	createItemGrant: vi.fn(),
@@ -1149,7 +1151,7 @@ test('vault_org requests are fulfilled only for keys opened through that org, wh
 	expect(orgs.lastError).toBeNull();
 });
 
-test('load keeps keyStale; renameVault seals the name with the vault key; deleteVault reloads', async () => {
+test('load keeps keyStale; updateVault seals the name with the vault key; deleteVault reloads', async () => {
 	const items = useItemsStore();
 	api.sync.mockResolvedValue(
 		syncOf({ vaults: [{ ...vaultDto, keyStale: true }] })
@@ -1158,10 +1160,12 @@ test('load keeps keyStale; renameVault seals the name with the vault key; delete
 	expect(items.vaults[0].keyStale).toBe(true);
 
 	crypto.sealVaultName.mockResolvedValue('wv1.xc20p.n.n');
-	api.renameVault.mockResolvedValue({ revision: 2 });
-	await items.renameVault('v1', 'Renamed');
+	api.updateVault.mockResolvedValue({ revision: 2 });
+	await items.updateVault('v1', { name: 'Renamed' });
 	expect(crypto.sealVaultName).toHaveBeenCalledWith(60, 'v1', 1, 'Renamed');
-	expect(api.renameVault).toHaveBeenCalledWith('v1', 1, 'wv1.xc20p.n.n');
+	expect(api.updateVault).toHaveBeenCalledWith('v1', 1, {
+		name: 'wv1.xc20p.n.n',
+	});
 	expect(items.vaults[0]).toMatchObject({ name: 'Renamed', revision: 2 });
 
 	api.deleteVault.mockResolvedValue(undefined);
@@ -1169,6 +1173,34 @@ test('load keeps keyStale; renameVault seals the name with the vault key; delete
 	await items.deleteVault('v1');
 	expect(api.deleteVault).toHaveBeenCalledWith('v1', 2);
 	expect(api.sync).toHaveBeenCalled();
+});
+
+test('a vault picture is sealed and opened with the vault key; anything but a small image is not shown', async () => {
+	const items = useItemsStore();
+	const png = 'data:image/png;base64,AAAA';
+	const load = async (opened: string) => {
+		crypto.openVaultIcon.mockResolvedValue(opened);
+		api.sync.mockResolvedValue(
+			syncOf({ vaults: [{ ...vaultDto, icon: 'sealed' }] })
+		);
+		await items.load();
+		return items.vaults[0].icon;
+	};
+	expect(await load(png)).toBe(png);
+	expect(crypto.openVaultIcon).toHaveBeenCalledWith(60, 'v1', 1, 'sealed');
+	expect(await load('https://tracker.example/x.png')).toBeNull();
+	expect(await load('data:image/svg+xml;base64,AAAA')).toBeNull();
+
+	crypto.sealVaultIcon.mockResolvedValue('sealed-2');
+	api.updateVault.mockResolvedValue({ revision: 2 });
+	await items.updateVault('v1', { icon: png });
+	expect(crypto.sealVaultIcon).toHaveBeenCalledWith(60, 'v1', 1, png);
+	expect(api.updateVault).toHaveBeenLastCalledWith('v1', 1, {
+		icon: 'sealed-2',
+	});
+	await items.updateVault('v1', { icon: null });
+	expect(api.updateVault).toHaveBeenLastCalledWith('v1', 2, { icon: null });
+	expect(items.vaults[0]).toMatchObject({ name: 'Private', icon: null });
 });
 
 test('team vaults open via team; a vault labelled as team but opened via user stays private', async () => {
@@ -1487,14 +1519,14 @@ test('a rotating vault without a link that opens has no write key: old items sta
 		await refused(async () =>
 			items.save(await items.create('login', 'v1'), loginItem(''))
 		);
-		await refused(() => items.renameVault('v1', 'Renamed'));
+		await refused(() => items.updateVault('v1', { name: 'Renamed' }));
 		await refused(() => items.grant('v1', 'm2', 'read'));
 		const a = items.items.get('a')!;
 		await refused(() =>
 			items.save({ ...a, item: loginItem('changed') }, a.item)
 		);
 		expect(api.createItem, name).not.toHaveBeenCalled();
-		expect(api.renameVault, name).not.toHaveBeenCalled();
+		expect(api.updateVault, name).not.toHaveBeenCalled();
 		expect(api.createGrant, name).not.toHaveBeenCalled();
 		expect(api.updateItem, name).not.toHaveBeenCalled();
 		expect(rotationApi.rotateItems, name).not.toHaveBeenCalled();

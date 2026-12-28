@@ -369,6 +369,8 @@ model Vault {
   ownerUserId         String?
   owner               User?         @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
   name                String        @db.Text
+  /// The vault's picture (a data URL), sealed with the vault key like `name`.
+  icon                String?       @db.Text
   keyVersion          Int           @default(1)
   travelSafe          Boolean       @default(false)
   approvalRequired    Boolean       @default(false)

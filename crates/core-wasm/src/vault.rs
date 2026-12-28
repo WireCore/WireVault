@@ -439,6 +439,31 @@ pub fn open_vault_name(
     utf8(&plain)
 }
 
+#[wasm_bindgen(js_name = sealVaultIcon)]
+pub fn seal_vault_icon(
+    vault_key_handle: u32,
+    vault_id: &str,
+    version: u32,
+    icon: &str,
+) -> Result<String, JsError> {
+    with_key(vault_key_handle, |k| {
+        cv::seal_vault_icon(k, icon.as_bytes(), vault_id, version)
+    })
+}
+
+#[wasm_bindgen(js_name = openVaultIcon)]
+pub fn open_vault_icon(
+    vault_key_handle: u32,
+    vault_id: &str,
+    version: u32,
+    envelope: &str,
+) -> Result<String, JsError> {
+    let plain = with_key(vault_key_handle, |k| {
+        cv::open_vault_icon(k, envelope, vault_id, version)
+    })?;
+    utf8(&plain)
+}
+
 #[wasm_bindgen(js_name = deriveUserDataKey)]
 pub fn derive_user_data_key(account_handle: u32) -> Result<u32, JsError> {
     insert_with_key(account_handle, |k| Ok(cv::user_data_key(k)))

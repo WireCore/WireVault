@@ -19,6 +19,7 @@ export type RotationInfo = {
 	// The vault name sealed under the current key, and whether a rotation is
 	// due.
 	name: string;
+	icon?: string | null;
 	keyStale: boolean;
 	// `by` is a user id; `link` the new vault key sealed under the old one.
 	rotating: null | { by: string; heartbeatAt: string; link: string | null };
@@ -117,6 +118,7 @@ export const startRotation = (
 		fromVersion: number;
 		toVersion: number;
 		name?: string;
+		icon?: string;
 		link?: string;
 		grants?: RotationGrant[];
 	}

@@ -235,8 +235,10 @@ export async function info(userId: string, vaultId: string) {
 	return {
 		fromVersion,
 		toVersion,
-		// The sealed name under the current key and whether a rotation is due.
+		// The sealed name and picture under the current key and whether a
+		// rotation is due.
 		name: vault.name,
+		icon: vault.icon,
 		keyStale: vault.keyStale,
 		rotating:
 			vault.rotatingTo === null
@@ -264,6 +266,7 @@ export function start(
 		fromVersion: number;
 		toVersion: number;
 		name?: string;
+		icon?: string;
 		link?: string;
 		grants?: RotationGrant[];
 	}
@@ -312,6 +315,8 @@ export function start(
 			where: { id: vaultId },
 			data: {
 				name: input.name,
+				// One that does not come along is lost with the old key.
+				icon: input.icon ?? null,
 				keyVersion: toVersion,
 				revision: { increment: 1 },
 				keyStale: false,

@@ -22,6 +22,7 @@ const itemBody = {
 const vault = {
 	id: V,
 	name: sym,
+	icon: null,
 	keyVersion: 1,
 	travelSafe: false,
 	approvalRequired: false,
@@ -63,6 +64,7 @@ const routes: Route[] = [
 		{ id: V, name: sym, keyVersion: 1, grant: { envelope: wrapEnv } },
 	],
 	['vault rename', 'PATCH', `/api/v1/vaults/${V}`, { name: sym }],
+	['vault picture removed', 'PATCH', `/api/v1/vaults/${V}`, { icon: null }],
 	['vault delete', 'DELETE', `/api/v1/vaults/${V}`],
 	[
 		'item create',
@@ -173,6 +175,7 @@ test('vault rename conflict returns a VaultDto', async () => {
 	expect(response.json().current).toEqual({
 		id: V,
 		name: sym,
+		icon: null,
 		keyVersion: 1,
 		revision: 3,
 		role: 'manage',

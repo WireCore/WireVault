@@ -22,6 +22,9 @@ export const idParams = {
 	properties: { id },
 };
 
+/// A vault's picture: a data URL of at most 16 000 characters, sealed.
+export const MAX_SEALED_ICON = 22_000;
+
 /// Symmetric envelope `wv1.xc20p.<nonce>.<ciphertext>`.
 export const sealed = (maxLength: number) => ({
 	type: 'string',

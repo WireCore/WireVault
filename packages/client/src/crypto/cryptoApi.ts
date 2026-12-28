@@ -563,6 +563,18 @@ export function createCryptoApi(call: Call) {
 			version: number,
 			envelope: string
 		) => run<string>('openVaultName', vaultKey, vaultId, version, envelope),
+		sealVaultIcon: (
+			vaultKey: number,
+			vaultId: string,
+			version: number,
+			icon: string
+		) => run<string>('sealVaultIcon', vaultKey, vaultId, version, icon),
+		openVaultIcon: (
+			vaultKey: number,
+			vaultId: string,
+			version: number,
+			envelope: string
+		) => run<string>('openVaultIcon', vaultKey, vaultId, version, envelope),
 		deriveUserDataKey: (account: number) =>
 			run<number>('deriveUserDataKey', account),
 		sealUserData: (

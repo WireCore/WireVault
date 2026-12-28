@@ -28,6 +28,8 @@ export type SessionUser = {
 	id: string;
 	email: string;
 	name?: string;
+	// The picture, a data URL (WireCloud's; local accounts have none).
+	image?: string | null;
 	// Where the account lives, for hosts that know no more (the desktop
 	// app): the second line of the account row.
 	host?: string;

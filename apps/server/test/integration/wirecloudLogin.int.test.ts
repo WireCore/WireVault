@@ -146,6 +146,21 @@ test('a first sign-in sends no verification mail, accepted or refused', async ()
 	expect(sendMail).not.toHaveBeenCalled();
 });
 
+test('every sign-in takes over the picture; a read-only one keeps it', async () => {
+	const image = 'data:image/webp;base64,UklGRg==';
+	const wc = contract(company('c1'));
+	await signIn({
+		sub: 'ann',
+		wc: { ...wc, images: { account: image, orgs: {} } },
+	});
+	expect((await userBySub('ann'))?.image).toBe(image);
+	await prisma.wcPlan.updateMany({ data: { suspendedAt: new Date() } });
+	await signIn({ sub: 'ann', wc: { ver: 1, error: 'no_grant' } });
+	expect((await userBySub('ann'))?.image).toBe(image);
+	await signIn({ sub: 'ann', wc });
+	expect((await userBySub('ann'))?.image).toBeNull();
+});
+
 test('next sign-in reconciles again', async () => {
 	await signIn({ sub: 'ann', wc: contract(company('c1'), company('c2')) });
 	const again = await signIn({

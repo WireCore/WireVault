@@ -307,6 +307,11 @@ test('rotation start needs manage, the exact recipient set (RO-SET) and fromVers
 	}
 	expect((await vaultRow(vaultId)).rotatingTo).toBeNull();
 
+	// A client that does not know the picture sends none: it goes with the key.
+	await prisma.vault.update({
+		where: { id: vaultId },
+		data: { icon: RESEALED },
+	});
 	expect((await start(owner, vaultId, body())).statusCode).toBe(204);
 	const vault = await vaultRow(vaultId);
 	expect(vault).toMatchObject({
@@ -314,6 +319,7 @@ test('rotation start needs manage, the exact recipient set (RO-SET) and fromVers
 		rotatingTo: 2,
 		rotationBy: owner.id,
 		name: RESEALED,
+		icon: null,
 	});
 	expect(vault.rotationHeartbeatAt).not.toBeNull();
 	// The old grants stay until the rotation completes.

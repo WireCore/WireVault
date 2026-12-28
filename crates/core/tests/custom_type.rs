@@ -419,7 +419,10 @@ fn change_type_maps_by_id_role_label_and_keeps_rest_in_other() {
 #[test]
 fn change_type_renames_colliding_ids_in_other() {
     // Source fields whose ids the target already uses get `-2`, `-3` ….
-    let src = new_item("login").unwrap();
+    let mut src = new_item("login").unwrap();
+    for f in &mut src.sections[0].fields {
+        f.value = Some(json!("x"));
+    }
     let t = tpl(with_fields(
         1,
         vec![
@@ -507,6 +510,31 @@ fn change_type_keeps_unknown_keys_and_match_of_matched_fields() {
 }
 
 #[test]
+fn change_type_leaves_blank_fields_behind() {
+    // Nothing entered yet: the item is a blank one of the new type.
+    const TYPES: [&str; 12] = [
+        "login",
+        "note",
+        "card",
+        "identity",
+        "sshKey",
+        "apiCredential",
+        "server",
+        "database",
+        "wifi",
+        "license",
+        "certificate",
+        "kubeconfig",
+    ];
+    for from in TYPES {
+        for to in TYPES {
+            let r = change_type(&new_item(from).unwrap(), Target::Builtin(to)).unwrap();
+            assert_eq!(r, new_item(to).unwrap(), "{from} -> {to}");
+        }
+    }
+}
+
+#[test]
 fn change_type_vectors() {
     let v: Value = serde_json::from_str(include_str!("vectors/item-change-type.json")).unwrap();
     for c in v["change_type"].as_array().unwrap() {
@@ -521,6 +549,9 @@ fn change_type_vectors() {
             for (key, value) in keys.as_object().unwrap() {
                 assert_eq!(&f[key], value, "{id}.{key}");
             }
+        }
+        if let Some(other) = want.get("other") {
+            assert_eq!(&json!(ids(&r, "other")), other);
         }
         valid(&r);
     }
@@ -546,7 +577,8 @@ fn change_type_matches_only_fields_of_the_same_type() {
 
 #[test]
 fn change_type_renames_the_other_section_when_the_target_has_one() {
-    let src = new_item("login").unwrap();
+    let mut src = new_item("login").unwrap();
+    src.sections[0].fields[0].value = Some(json!("ci"));
     let mut v = with_fields(1, vec![fdef("a", "text", "A", json!({}))]);
     v["sections"][0]["id"] = json!("other");
     let r = change_type(

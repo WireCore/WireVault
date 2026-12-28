@@ -232,6 +232,25 @@ pub fn open_vault_name(
     open(vault_key, envelope, &aad::vault_name(vault_id, version))
 }
 
+/// The vault's picture, a data URL.
+pub fn seal_vault_icon(
+    vault_key: &[u8; KEY_LEN],
+    icon: &[u8],
+    vault_id: &str,
+    version: u32,
+) -> Result<String, CoreError> {
+    seal(vault_key, icon, &aad::vault_icon(vault_id, version))
+}
+
+pub fn open_vault_icon(
+    vault_key: &[u8; KEY_LEN],
+    envelope: &str,
+    vault_id: &str,
+    version: u32,
+) -> Result<Zeroizing<Vec<u8>>, CoreError> {
+    open(vault_key, envelope, &aad::vault_icon(vault_id, version))
+}
+
 pub fn seal_user_data(
     data_key: &[u8; KEY_LEN],
     kind: UserDataKind,

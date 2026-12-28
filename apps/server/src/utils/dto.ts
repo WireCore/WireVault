@@ -5,6 +5,7 @@ export const vaultDto = (
 	v: {
 		id: string;
 		name: string;
+		icon: string | null;
 		keyVersion: number;
 		travelSafe: boolean;
 		approvalRequired: boolean;
@@ -31,6 +32,7 @@ export const vaultDto = (
 ) => ({
 	id: v.id,
 	name: v.name,
+	icon: v.icon,
 	keyVersion: v.keyVersion,
 	revision: v.revision,
 	role: a.role,

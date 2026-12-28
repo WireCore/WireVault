@@ -42,8 +42,21 @@ describe('parseContract', () => {
 			privateAccess: false,
 			privatePlan: null,
 			teamsTruncated: false,
+			image: null,
 			error: null,
 		});
+	});
+
+	it('reads the picture of the account; an unusable one is none', () => {
+		const image = (account: unknown) =>
+			parseContract(claim({ images: { account, orgs: {} } }))?.image;
+		expect(image('data:image/webp;base64,UklGRg==')).toBe(
+			'data:image/webp;base64,UklGRg=='
+		);
+		expect(image('https://example.com/me.png')).toBeNull();
+		expect(image('data:image/svg+xml;base64,AAAA')).toBeNull();
+		expect(image(`data:image/png;base64,${'A'.repeat(16_000)}`)).toBeNull();
+		expect(image(7)).toBeNull();
 	});
 
 	it('reads private access and the private plan; a membership without plan has none', () => {

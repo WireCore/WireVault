@@ -134,6 +134,7 @@ test('a member with a membership key creates an org vault; with D36 on the orgGr
 	expect(created.json()).toEqual({
 		id,
 		name: SEALED,
+		icon: null,
 		keyVersion: 1,
 		revision: 1,
 		role: 'manage',

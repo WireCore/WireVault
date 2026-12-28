@@ -19,7 +19,9 @@
 								"label": null,
 								"value": "https://portal\\.example/.*",
 								"match": "regex",
-								"later": { "x": 1 }
+								"later": {
+									"x": 1
+								}
 							},
 							{
 								"id": "username",
@@ -41,10 +43,69 @@
 					"url": {
 						"value": "https://portal\\.example/.*",
 						"match": "regex",
-						"later": { "x": 1 }
+						"later": {
+							"x": 1
+						}
 					},
-					"username": { "value": "ci", "seen": true }
+					"username": {
+						"value": "ci",
+						"seen": true
+					}
 				}
+			}
+		},
+		{
+			"description": "Fields of the old type without a match: a filled one moves to `other`, blank ones stay behind.",
+			"item": {
+				"type": "login",
+				"templateVersion": 1,
+				"title": "Mail",
+				"sections": [
+					{
+						"id": "main",
+						"label": null,
+						"fields": [
+							{
+								"id": "username",
+								"type": "text",
+								"role": "username",
+								"label": null,
+								"value": "ci"
+							},
+							{
+								"id": "password",
+								"type": "concealed",
+								"role": "password",
+								"label": null,
+								"value": ""
+							},
+							{
+								"id": "url",
+								"type": "url",
+								"role": null,
+								"label": null,
+								"value": null
+							},
+							{
+								"id": "notes",
+								"type": "multiline",
+								"role": null,
+								"label": null,
+								"value": "n"
+							}
+						]
+					}
+				]
+			},
+			"target": "note",
+			"expect": {
+				"title": "Mail",
+				"fields": {
+					"username": {
+						"value": "ci"
+					}
+				},
+				"other": ["username"]
 			}
 		}
 	]

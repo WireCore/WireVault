@@ -14,6 +14,7 @@ import {
 	type RotationItem,
 } from 'services/RotationService';
 import {
+	MAX_SEALED_ICON,
 	id,
 	idParams,
 	ITEM_DATA_MAX,
@@ -142,6 +143,7 @@ export default (fastify: FastifyInstance) => {
 				fromVersion: number;
 				toVersion: number;
 				name?: string;
+				icon?: string;
 				link?: string;
 				grants?: RotationGrant[];
 			};
@@ -158,6 +160,7 @@ export default (fastify: FastifyInstance) => {
 						fromVersion: version,
 						toVersion: version,
 						name: sealed(512),
+						icon: sealed(MAX_SEALED_ICON),
 						// The new vault key sealed under the old one.
 						link: sealed(512),
 						grants,

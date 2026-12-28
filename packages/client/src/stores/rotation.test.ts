@@ -33,6 +33,8 @@ const crypto = vi.hoisted(() => ({
 	wrapMembershipRecovery: vi.fn(),
 	sealVaultName: vi.fn(),
 	openVaultName: vi.fn(),
+	openVaultIcon: vi.fn(),
+	sealVaultIcon: vi.fn(),
 	sealVaultKeyLink: vi.fn(),
 	openVaultKeyLink: vi.fn(),
 	openItemKey: vi.fn(),
@@ -836,6 +838,27 @@ test('vault rotation wraps the new vault key only to recipients whose public key
 	items.vaults = [vaultInfo({ id: 'v-write', role: 'write' })];
 	await useRotationStore().run();
 	expect(rotationApi.getRotation).not.toHaveBeenCalled();
+});
+
+test('the picture of a vault is re-sealed with its key; one that does not open is dropped', async () => {
+	items.vaults = [vaultInfo()];
+	for (const opens of [true, false]) {
+		rotationApi.startRotation.mockClear();
+		fakeVault(1);
+		const info = rotationApi.getRotation.getMockImplementation()!;
+		rotationApi.getRotation.mockImplementation(async (id: string) => ({
+			...((await info(id)) as object),
+			icon: 'old-icon',
+		}));
+		if (opens) crypto.openVaultIcon.mockResolvedValue('data:x');
+		else
+			crypto.openVaultIcon.mockRejectedValue(new Error('DECRYPT_FAILED'));
+		crypto.sealVaultIcon.mockResolvedValue('new-icon');
+		await useRotationStore().run();
+		const body = rotationApi.startRotation.mock.calls[0][1] as object;
+		if (opens) expect(body).toMatchObject({ icon: 'new-icon' });
+		else expect(body).not.toHaveProperty('icon');
+	}
 });
 
 test('items are resealed in the worker: no plaintext item reaches JS during rotation (cryptoApi spy: openItem never called)', async () => {

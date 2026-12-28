@@ -73,6 +73,7 @@ const contract = (
 	privateAccess: true,
 	privatePlan: null,
 	teamsTruncated: false,
+	image: null,
 	error: null,
 	...extra,
 });

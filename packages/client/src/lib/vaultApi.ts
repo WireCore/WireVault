@@ -4,6 +4,8 @@ import { apiFetch } from './http';
 export type VaultDto = {
 	id: string;
 	name: string;
+	// The picture, sealed like the name (a server before it sends none).
+	icon?: string | null;
 	keyVersion: number;
 	revision: number;
 	role: 'read' | 'write' | 'manage';
@@ -217,6 +219,8 @@ export type SyncDto = {
 	// Items shared with the caller through item grants.
 	shared?: SharedItemDto[];
 	wirecloud?: WireCloudState;
+	// The account's picture, a data URL.
+	image?: string | null;
 };
 export type HistoryDto = {
 	revision: number;
@@ -279,6 +283,7 @@ export const sync = () => apiFetch<SyncDto>('/api/v1/sync');
 export const createVault = (body: {
 	id: string;
 	name: string;
+	icon?: string;
 	keyVersion: number;
 	grant: { envelope: string };
 	// An organisation vault: `grant` is wrapped to the own membership key,
@@ -358,11 +363,15 @@ export const revokeItemGrant = (itemId: string, grantId: string) =>
 /// The people of the own organisations, with their account keys.
 export const people = () => apiFetch<PersonDto[]>('/api/v1/people');
 
-export const renameVault = (id: string, revision: number, name: string) =>
+export const updateVault = (
+	id: string,
+	revision: number,
+	body: { name?: string; icon?: string | null }
+) =>
 	apiFetch<Revision>(`/api/v1/vaults/${enc(id)}`, {
 		method: 'PATCH',
 		ifMatch: revision,
-		body: { name },
+		body,
 	});
 
 /// `withItems`: an own private vault goes with its items.

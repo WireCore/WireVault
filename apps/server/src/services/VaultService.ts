@@ -345,6 +345,7 @@ export async function listForUser(userId: string) {
 type CreateInput = {
 	id: string;
 	name: string;
+	icon?: string;
 	keyVersion: number;
 	grant: { envelope: string };
 	orgId?: string;
@@ -426,6 +427,7 @@ function createRows(
 				id: input.id,
 				ownerUserId: userId,
 				name: input.name,
+				icon: input.icon,
 				keyVersion: input.keyVersion,
 				dataFor,
 			},
@@ -503,6 +505,7 @@ function createOrgRows(
 				id: input.id,
 				ownerOrgId: orgId,
 				name: input.name,
+				icon: input.icon,
 				keyVersion: input.keyVersion,
 				dataFor,
 			},
@@ -598,11 +601,11 @@ async function currentOrGone(id: string, access: Access) {
 	return current ? conflict(vaultDto(current, access)) : notFound();
 }
 
-export async function rename(
+export async function update(
 	userId: string,
 	id: string,
 	revision: number,
-	name: string
+	change: { name?: string; icon?: string | null }
 ) {
 	const access = await requireAccess(userId, id, 'manage');
 	assertNotDataVault(access.vault);
@@ -611,7 +614,7 @@ export async function rename(
 		await assertWritable(tx, scopeOf(access.vault));
 		return tx.vault.updateMany({
 			where: { id, revision },
-			data: { name, revision: { increment: 1 } },
+			data: { ...change, revision: { increment: 1 } },
 		});
 	});
 	if (count === 0) throw await currentOrGone(id, access);

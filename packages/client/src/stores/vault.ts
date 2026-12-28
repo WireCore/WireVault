@@ -12,6 +12,7 @@ import { offlineUnlock, unreachable } from '../lib/offlineCache';
 import { score } from '../lib/passwordStrength';
 import * as vaultApi from '../lib/vaultApi';
 import { useEmergencyStore } from './emergency';
+import { useGeneratorStore } from './generator';
 import { useHealthStore } from './health';
 import { useItemsStore } from './items';
 import { useOrgsStore } from './orgs';
@@ -1048,6 +1049,7 @@ export const useVaultStore = defineStore('vault', () => {
 		useHealthStore().clear();
 		useEmergencyStore().clear();
 		useSendsStore().clear();
+		useGeneratorStore().clear();
 		useRecoveryStore().keyNotStored = false;
 		try {
 			await cryptoApi.lockAll();

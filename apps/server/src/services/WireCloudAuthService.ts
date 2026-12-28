@@ -197,6 +197,12 @@ async function provision(
 		issuedAt: payload.iat as number,
 		contract,
 	});
+	// A refusal with read-only access carries no pictures: the known one stays.
+	if (!contract.error)
+		await prisma.user.update({
+			where: { id: userId },
+			data: { image: contract.image },
+		});
 }
 
 /// Where the browser ends its WireCloud session after signing out here

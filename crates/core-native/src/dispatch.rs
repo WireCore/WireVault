@@ -533,6 +533,19 @@ fn handle(ty: &str, a: &Args) -> Res {
             })?;
             string(String::from_utf8(plain.to_vec()).map_err(|_| code(CoreError::ItemInvalid)))
         }
+        "sealVaultIcon" => {
+            let (vault_id, version, icon) = (a.str(1)?, a.u32(2)?, a.str(3)?);
+            string(with_key(s, a.u32(0)?, |k| {
+                cv::seal_vault_icon(k, icon.as_bytes(), vault_id, version)
+            }))
+        }
+        "openVaultIcon" => {
+            let (vault_id, version, envelope) = (a.str(1)?, a.u32(2)?, a.str(3)?);
+            let plain = with_key(s, a.u32(0)?, |k| {
+                cv::open_vault_icon(k, envelope, vault_id, version)
+            })?;
+            string(String::from_utf8(plain.to_vec()).map_err(|_| code(CoreError::ItemInvalid)))
+        }
         "deriveUserDataKey" => insert_with_key(s, a.u32(0)?, |k| Ok(cv::user_data_key(k))),
         "sealUserData" => {
             let kind = user_data_kind(a.str(1)?)?;

@@ -2,6 +2,7 @@ import { Avatar, Button, Text } from '@wirecore/wirelayer-native';
 import { useEmergencyStore } from '@wirevault/client/stores/emergency';
 import { useOrgsStore } from '@wirevault/client/stores/orgs';
 import { useSendsStore } from '@wirevault/client/stores/sends';
+import { useSessionStore } from '@wirevault/client/stores/session';
 import { router, useFocusEffect } from 'expo-router';
 import {
 	Building2,
@@ -34,6 +35,7 @@ const selectWaiting = (s: Sends) => waitingSubmissions(s.requests);
 const selectAsking = (e: Emergency) => askingContacts(e.contacts).length;
 const selectOrgs = (o: ReturnType<typeof useOrgsStore>) => o.orgs;
 const selectName = (c: typeof connection) => c.name || c.email || '';
+const selectImage = (s: ReturnType<typeof useSessionStore>) => s.user?.image;
 const selectServer = (c: typeof connection) => c.server ?? '';
 
 /// M-Mehr: the account, Send and requests, each organisation, emergency
@@ -50,6 +52,7 @@ export default function More() {
 	const asking = useStore(emergency, selectAsking);
 	const orgs = useStore(useOrgsStore(), selectOrgs);
 	const name = useStore(connection, selectName);
+	const image = useStore(useSessionStore(), selectImage);
 	const server = useStore(connection, selectServer);
 	const muted = useColor('text-muted');
 
@@ -73,7 +76,7 @@ export default function More() {
 					testID="more-account"
 					className="min-h-[62px] flex-row items-center gap-3 rounded-2xl border border-line bg-card px-3.5 py-[9px]"
 				>
-					<Avatar name={name} size="lg" />
+					<Avatar name={name} src={image ?? undefined} size="lg" />
 					<View className="flex-1 gap-px">
 						<Text
 							numberOfLines={1}

@@ -4,7 +4,7 @@ import prismaMock, { grantAs } from '../helpers/prisma';
 import {
 	create,
 	remove,
-	rename,
+	update,
 	requireAccess,
 } from '../../src/services/VaultService';
 
@@ -33,13 +33,13 @@ test('user without grant gets 404 for vault and its items', async () => {
 	// Items of that vault look the same, see ItemService tests.
 });
 
-test('read grant cannot write; write grant cannot rename or delete the vault', async () => {
+test('read grant cannot write; write grant cannot update or delete the vault', async () => {
 	grantAs(grant('read'));
 	await expect(requireAccess('u', 'v1', 'write')).rejects.toMatchObject({
 		status: 403,
 	});
 	grantAs(grant('write'));
-	await expect(rename('u', 'v1', 3, 'n')).rejects.toMatchObject({
+	await expect(update('u', 'v1', 3, { name: 'n' })).rejects.toMatchObject({
 		status: 403,
 	});
 	await expect(remove('u', 'v1', 3)).rejects.toMatchObject({ status: 403 });
@@ -66,11 +66,11 @@ test('create gives the owner a manage grant in one transaction', async () => {
 	});
 });
 
-test('rename with stale revision → 409 S-CF with current vault', async () => {
+test('update with stale revision → 409 S-CF with current vault', async () => {
 	grantAs(grant('manage'));
 	prismaMock.vault.updateMany.mockResolvedValue({ count: 0 });
 	prismaMock.vault.findUnique.mockResolvedValue(vault);
-	await expect(rename('u', 'v1', 2, 'n')).rejects.toMatchObject({
+	await expect(update('u', 'v1', 2, { name: 'n' })).rejects.toMatchObject({
 		status: 409,
 		code: 'S-CF',
 		body: { current: { id: 'v1', revision: 3 } },

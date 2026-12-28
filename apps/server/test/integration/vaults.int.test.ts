@@ -43,6 +43,17 @@ test('two updates with the same revision: exactly one wins, history keeps the lo
 	expect(await prisma.itemHistory.count({ where: { itemId: I } })).toBe(1);
 });
 
+test('a vault picture is set, kept on a rename and removed', async () => {
+	const icon = async () =>
+		(await prisma.vault.findUniqueOrThrow({ where: { id: V } })).icon;
+	await vaults.update('u1', V, 1, { icon: 'wv1.xc20p.i.i' });
+	expect(await icon()).toBe('wv1.xc20p.i.i');
+	await vaults.update('u1', V, 2, { name: 'wv1.xc20p.c.d' });
+	expect(await icon()).toBe('wv1.xc20p.i.i');
+	await vaults.update('u1', V, 3, { icon: null });
+	expect(await icon()).toBeNull();
+});
+
 test('history is trimmed to 100, purge leaves a tombstone', async () => {
 	for (let rev = 1; rev <= 105; rev++) {
 		await items.update('u1', I, rev, { data: `d${rev}` });

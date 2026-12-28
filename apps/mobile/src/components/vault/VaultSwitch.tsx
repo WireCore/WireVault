@@ -9,7 +9,7 @@ import {
 	type LucideIcon,
 } from 'lucide-react-native';
 import { useMemo } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Image, Pressable, ScrollView, View } from 'react-native';
 import { t, useLocale } from '../../i18n';
 import { useStoreVersion } from '../../lib/storeBridge';
 import { selectLists } from '../../lib/vaultData';
@@ -62,11 +62,13 @@ function Choices({
 		scope: Scope,
 		name: string,
 		count: number,
-		icon: LucideIcon
+		icon: LucideIcon,
+		picture?: string | null
 	) => (
 		<Choice
 			key={'id' in scope ? scope.id : scope.kind}
 			icon={icon}
+			picture={picture}
 			name={name}
 			count={count}
 			current={same(scope, current)}
@@ -93,7 +95,9 @@ function Choices({
 				{choices.vaults.length > 0 && (
 					<Heading text={t('vault.vaults')} />
 				)}
-				{choices.vaults.map((c) => row(c.scope, c.name, c.count, Lock))}
+				{choices.vaults.map((c) =>
+					row(c.scope, c.name, c.count, Lock, c.icon)
+				)}
 				{choices.folders.length > 0 && (
 					<Heading text={t('vault.folders')} />
 				)}
@@ -119,12 +123,14 @@ function Heading({ text }: { text: string }) {
 
 function Choice({
 	icon: Icon,
+	picture,
 	name,
 	count,
 	current,
 	onPress,
 }: {
 	icon: LucideIcon;
+	picture?: string | null;
 	name: string;
 	count: number;
 	current: boolean;
@@ -139,7 +145,16 @@ function Choice({
 			className={`min-h-12 flex-row items-center gap-3 rounded-xl px-3 ${current ? 'bg-line' : ''}`}
 			testID={`scope-${name}`}
 		>
-			<Icon size={20} color={color} />
+			{picture ? (
+				<Image
+					source={{ uri: picture }}
+					className="size-5 rounded"
+					alt=""
+					aria-hidden
+				/>
+			) : (
+				<Icon size={20} color={color} />
+			)}
 			<Text
 				className={`flex-1 text-base ${current ? 'font-sans-semibold' : ''}`}
 			>

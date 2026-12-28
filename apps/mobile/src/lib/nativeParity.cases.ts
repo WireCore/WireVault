@@ -329,6 +329,14 @@ export async function parityCases(step: Step) {
 	);
 	await step('openVaultName', [vaultKey, 'v1', 3, name]);
 	await step('openVaultName', [vaultKey, 'v1', 2, name]);
+	const icon = await step(
+		'sealVaultIcon',
+		[vaultKey, 'v1', 3, 'data:image/webp;base64,AAAA'],
+		R
+	);
+	await step('openVaultIcon', [vaultKey, 'v1', 3, icon]);
+	// Sealed as a picture, it does not open as a name.
+	await step('openVaultName', [vaultKey, 'v1', 3, icon]);
 	const dataKey = await step('deriveUserDataKey', [account]);
 	await step('exportKey', [dataKey]);
 	const folder = await step(

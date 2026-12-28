@@ -852,6 +852,15 @@ export const useRotationStore = defineStore('rotation', () => {
 				toVersion,
 				plain
 			);
+			// The picture too; one that does not open is dropped.
+			const icon =
+				info.icon &&
+				(await crypto
+					.openVaultIcon(old.handle, v.id, fromVersion, info.icon)
+					.then((plain) =>
+						crypto.sealVaultIcon(key, v.id, toVersion, plain)
+					)
+					.catch(() => null));
 			const link = await crypto.sealVaultKeyLink(
 				old.handle,
 				key,
@@ -866,6 +875,7 @@ export const useRotationStore = defineStore('rotation', () => {
 					fromVersion,
 					toVersion,
 					name,
+					...(icon && { icon }),
 					link,
 					grants,
 				})

@@ -312,8 +312,22 @@ fn unique_id(base: &str, taken: &mut HashSet<String>) -> String {
     id
 }
 
+/// Nothing entered: no value, `""`, or an object of nothing else. A boolean
+/// or number is never blank.
+fn is_blank(f: &Field) -> bool {
+    match &f.value {
+        None | Some(Value::Null) => true,
+        Some(Value::String(s)) => s.is_empty(),
+        Some(Value::Object(o)) => o
+            .values()
+            .all(|v| v.is_null() || v.as_str().is_some_and(str::is_empty)),
+        Some(_) => false,
+    }
+}
+
 /// The item as a new item of `target`, with the title, unknown keys and the
-/// values of matching fields; the other fields move to a section `other`.
+/// values of matching fields; the other fields move to a section `other`,
+/// blank ones are left behind.
 /// Unknown keys of a matched field and its `match` mode come along; a key the
 /// target field has already stays the target's. An unknown built-in type is
 /// `ItemInvalid`.
@@ -355,7 +369,7 @@ pub fn change_type(item: &Item, target: Target) -> Result<Item, CoreError> {
     let rest: Vec<Field> = source
         .iter()
         .zip(&used)
-        .filter(|(_, used)| !**used)
+        .filter(|(f, used)| !**used && !is_blank(f))
         .map(|(f, _)| Field {
             id: unique_id(&f.id, &mut taken),
             role: None,

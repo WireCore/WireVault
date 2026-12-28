@@ -95,7 +95,7 @@ export function scopeChoices(lists: Lists) {
 		favorites: count({ kind: 'favorites' }),
 		shared: count({ kind: 'shared' }),
 		vaults: lists.vaults
-			.map((v) => named('vault', v.id, v.name))
+			.map((v) => ({ ...named('vault', v.id, v.name), icon: v.icon }))
 			.sort((a, b) => a.name.localeCompare(b.name)),
 		folders: lists.folders
 			.map((f) => named('folder', f.id, f.name))

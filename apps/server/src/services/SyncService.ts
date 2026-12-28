@@ -19,7 +19,7 @@ import { listForUser, lockOrg } from './VaultService';
 export async function sync(userId: string) {
 	const vaults = await listForUser(userId);
 	const vaultIds = vaults.map((v) => v.id);
-	const [items, folders, metas, orgMetas, orgs] = await Promise.all([
+	const [items, folders, metas, orgMetas, orgs, user] = await Promise.all([
 		prisma.item.findMany({
 			where: { vaultId: { in: vaultIds } },
 			include: { attachments: { orderBy: { createdAt: 'asc' } } },
@@ -32,6 +32,10 @@ export async function sync(userId: string) {
 			where: { item: { vaultId: { in: vaultIds } } },
 		}),
 		listOrgs(userId),
+		prisma.user.findUnique({
+			where: { id: userId },
+			select: { image: true },
+		}),
 	]);
 	const shared = await sharedWith(userId, new Set(vaultIds));
 	return {
@@ -45,6 +49,8 @@ export async function sync(userId: string) {
 		orgMetas: orgMetas.map(orgMetaDto),
 		shared,
 		orgs,
+		// The account's picture, for apps without a better-auth session.
+		image: user?.image ?? null,
 		...(isWireCloud() && { wirecloud: await wirecloudState(userId) }),
 	};
 }

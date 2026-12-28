@@ -39,6 +39,8 @@ export type Contract = {
 	privateAccess: boolean;
 	privatePlan: Plan | null;
 	teamsTruncated: boolean;
+	/// The account's picture, a small data URL.
+	image: string | null;
 	/// `wc.error`: no access, with WireCloud's reason.
 	error: string | null;
 };
@@ -49,6 +51,9 @@ const MAX_NAME = 255;
 const MAX_KEY = 64;
 const MAX_MEMBERSHIPS = 100;
 const MAX_TEAMS_TOTAL = 200;
+// WireCloud sends at most 12 KB.
+const MAX_IMAGE = 16_000;
+const IMAGE = /^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/;
 const LIMIT_KEYS = ['vaults', 'items', 'members'] as const;
 
 class Malformed extends Error {}
@@ -88,6 +93,17 @@ function plan(value: unknown): Plan | null {
 	return { key: text(value.key, MAX_KEY), limits: parseLimits(value.limits) };
 }
 
+/// The account's own picture; a missing or unusable one is none, never a
+/// refused sign-in.
+function accountImage(images: unknown): string | null {
+	const image = isObject(images) ? images.account : undefined;
+	return typeof image === 'string' &&
+		image.length <= MAX_IMAGE &&
+		IMAGE.test(image)
+		? image
+		: null;
+}
+
 /// Reads the `wc` claim. An unknown version or shape gives `null` (no
 /// access): WireCloud always issues this shape. Unknown additional fields are
 /// ignored, so that the contract can grow without raising the version.
@@ -110,6 +126,7 @@ function read(value: unknown): Contract {
 		privateAccess: false,
 		privatePlan: null,
 		teamsTruncated: false,
+		image: null,
 	};
 	if (value.error !== undefined) {
 		return { ...empty, error: text(value.error, MAX_KEY) };
@@ -160,6 +177,7 @@ function read(value: unknown): Contract {
 		privateAccess: value.private_access === true,
 		privatePlan: plan(value.private_plan),
 		teamsTruncated: value.teams_truncated === true,
+		image: accountImage(value.images),
 		error: null,
 	};
 }
