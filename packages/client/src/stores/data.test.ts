@@ -557,7 +557,7 @@ test('after a recovery the own data vault is locked, not missing', async () => {
 		useDataStore().saveTemplate(user, null, template())
 	).rejects.toThrow('DATA_VAULT_LOCKED');
 	await expect(
-		useDataStore().saveCollection(user, null, 'Work')
+		useDataStore().saveCollection(user, null, 'Work', null)
 	).rejects.toThrow('DATA_VAULT_LOCKED');
 	expect(api.createVault).not.toHaveBeenCalled();
 	expect(api.createItem).not.toHaveBeenCalled();
@@ -768,6 +768,7 @@ test('deleted collection ids are ignored and dropped on next write', async () =>
 	await items.setCollection('i2', 'oc1', false);
 	expect(crypto.sealItemOrgMeta).toHaveBeenLastCalledWith(itemKey, 'i2', 1, {
 		collections: [],
+		folderId: null,
 	});
 	expect(api.putOrgMeta).toHaveBeenLastCalledWith(
 		'i2',
@@ -791,6 +792,7 @@ test('deleted collection ids are ignored and dropped on next write', async () =>
 	await items.setCollection('i2', 'oc1', true);
 	expect(crypto.sealItemOrgMeta).toHaveBeenLastCalledWith(itemKey, 'i2', 1, {
 		collections: ['oc9', 'oc1'],
+		folderId: null,
 	});
 	expect(api.putOrgMeta).toHaveBeenLastCalledWith(
 		'i2',
@@ -816,6 +818,115 @@ test('deleted collection ids are ignored and dropped on next write', async () =>
 		4
 	);
 	expect(items.orgMetas.get('i2')?.collections).toEqual([]);
+});
+
+test('collections nest: the parent is saved, a circle is refused, unknown keys stay', async () => {
+	server.vaults = [vaultDto(), vaultDto({ id: 'd1', data: true })];
+	server.items = ['a', 'b', 'c', 'x', 'y'].map((id) => itemDto(id, 'd1'));
+	const record = (name: string, parentId?: string, over: object = {}) => ({
+		kind: 'collection',
+		name,
+		...(parentId && { parentId }),
+		...over,
+	});
+	server.records.set('a', record('A', undefined, { color: 'red' }));
+	server.records.set('b', record('B', 'a'));
+	server.records.set('c', record('C', 'b'));
+	// A circle someone else wrote.
+	server.records.set('x', record('X', 'y'));
+	server.records.set('y', record('Y', 'x'));
+	const data = useDataStore();
+	await useItemsStore().load();
+	const node = data.collectionNodes(user).find((n) => n.id === 'c');
+	expect(node).toEqual({ id: 'c', parentId: 'b', name: 'C' });
+
+	await expect(data.saveCollection(user, 'a', 'A', 'a')).rejects.toThrow(
+		'COLLECTION_CYCLE'
+	);
+	await expect(data.saveCollection(user, 'a', 'A', 'c')).rejects.toThrow(
+		'COLLECTION_CYCLE'
+	);
+	expect(crypto.sealDataRecord).not.toHaveBeenCalled();
+
+	api.updateItem.mockResolvedValue({ revision: 2 });
+	const sealed = () => crypto.sealDataRecord.mock.lastCall?.[3] as object;
+	// Renamed where it is: the circle is not its doing.
+	await data.saveCollection(user, 'x', 'X2', 'y');
+	expect(sealed()).toEqual(record('X2', 'y'));
+	await data.saveCollection(user, 'a', 'A', 'x');
+	expect(sealed()).toEqual(record('A', 'x', { color: 'red' }));
+	// To the top level: no parent at all.
+	await data.saveCollection(user, 'c', 'C', null);
+	expect(sealed()).toStrictEqual(record('C'));
+});
+
+test('a collection made under a given id; one another device made first counts as made', async () => {
+	server.vaults = [vaultDto(), vaultDto({ id: 'd1', data: true })];
+	const data = useDataStore();
+	await useItemsStore().load();
+	api.createItem.mockResolvedValueOnce({ revision: 1 });
+	expect(await data.saveCollection(user, null, 'Old', null, 'f1')).toBe('f1');
+	expect(api.createItem).toHaveBeenCalledWith(
+		'd1',
+		expect.objectContaining({ id: 'f1' })
+	);
+
+	api.createItem.mockImplementationOnce(async () => {
+		server.items.push(itemDto('f2', 'd1'));
+		server.records.set('f2', { kind: 'collection', name: 'Theirs' });
+		throw apiError('IT-EX', 409);
+	});
+	expect(await data.saveCollection(user, null, 'Mine', null, 'f2')).toBe(
+		'f2'
+	);
+	expect(data.collections(user).find((c) => c.id === 'f2')?.def.name).toBe(
+		'Theirs'
+	);
+
+	// Taken by something that is no collection here: an error.
+	api.createItem.mockRejectedValueOnce(apiError('IT-EX', 409));
+	await expect(
+		data.saveCollection(user, null, 'Mine', null, 'f3')
+	).rejects.toThrow('IT-EX');
+});
+
+test('deleting a collection takes its sublevels first; a failure on the way leaves no orphan', async () => {
+	server.vaults = [vaultDto(), vaultDto({ id: 'd1', data: true })];
+	server.items = ['a', 'b', 'c', 'other'].map((id) => itemDto(id, 'd1'));
+	server.items.push(itemDto('i1', 'v1'));
+	const parents = new Map([
+		['b', 'a'],
+		['c', 'b'],
+	]);
+	for (const id of ['a', 'b', 'c', 'other'])
+		server.records.set(id, {
+			kind: 'collection',
+			name: id,
+			parentId: parents.get(id),
+		});
+	const data = useDataStore();
+	const items = useItemsStore();
+	await items.load();
+	api.trashItem.mockResolvedValue({ revision: 2 });
+	api.purgeItem
+		.mockResolvedValueOnce(undefined)
+		.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+	await expect(data.deleteCollection(user, 'a')).rejects.toThrow(
+		'ORGANIZE_OFFLINE'
+	);
+	expect(api.purgeItem.mock.calls.map((c) => c[0] as string)).toEqual([
+		'c',
+		'b',
+	]);
+	expect(items.records.has('a')).toBe(true);
+	// Again: the rest goes; what is in the trash by now, the next sync's
+	// cleanup takes.
+	api.purgeItem.mockClear();
+	api.purgeItem.mockResolvedValue(undefined);
+	await data.deleteCollection(user, 'a');
+	expect(api.purgeItem.mock.calls.map((c) => c[0] as string)).toEqual(['a']);
+	expect(data.collections(user).map((c) => c.id)).toEqual(['other']);
+	expect(items.items.has('i1')).toBe(true);
 });
 
 test('canEdit: the own data vault and an org one for owners and admins, never while WireCloud suspended it', async () => {

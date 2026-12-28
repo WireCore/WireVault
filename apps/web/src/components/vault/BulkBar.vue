@@ -7,6 +7,7 @@
 		NativeSelect,
 		confirm,
 	} from '@wirecore/wirelayer-vue';
+	import { pathOptions } from '@wirevault/client/lib/tree';
 	import { listItemGrants } from '@wirevault/client/lib/vaultApi';
 	import { useDataStore } from '@wirevault/client/stores/data';
 	import {
@@ -16,7 +17,7 @@
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 	import { useVaultStore } from '@wirevault/client/stores/vault';
 	import { useErrorText } from '@wirevault/ui/errorText';
-	import { canWrite, folderOptions } from './model';
+	import { canWrite } from './model';
 
 	/// What the picked entries can get at once (also by drag and drop onto
 	/// the sidebar): a folder, another vault, the favourites, a collection,
@@ -54,7 +55,7 @@
 
 	const folders = computed(() => [
 		{ value: '-', label: t('organize.noFolder') },
-		...folderOptions(items.folders),
+		...pathOptions(items.folders),
 	]);
 	const vaults = computed(() =>
 		items.vaults

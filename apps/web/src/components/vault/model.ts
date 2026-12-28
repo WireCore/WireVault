@@ -1,6 +1,7 @@
 import type { FieldJs, ItemJs } from '@wirevault/core-wasm';
 import type { DataScope } from '@wirevault/client/stores/data';
 import { fieldsOf, fold, str, subtitle } from '@wirevault/ui/itemText';
+import { subtree } from '@wirevault/client/lib/tree';
 import { canWrite } from '@wirevault/client/model';
 import type {
 	DecryptedItem,
@@ -55,17 +56,6 @@ function haystack(entry: DecryptedItem, meta: Meta, folders: Folder[]) {
 	);
 }
 
-/// The folder and all its subfolders.
-export function withSubfolders(id: string, folders: Folder[]) {
-	const ids = new Set([id]);
-	for (let size = 0; size !== ids.size;) {
-		size = ids.size;
-		for (const f of folders)
-			if (f.parentId && ids.has(f.parentId)) ids.add(f.id);
-	}
-	return ids;
-}
-
 export function visible(
 	all: Iterable<DecryptedItem>,
 	metas: Map<string, Meta>,
@@ -80,8 +70,8 @@ export function visible(
 	type = ''
 ) {
 	const meta = (e: DecryptedItem) => metas.get(e.id) ?? NO_META;
-	const subtree =
-		filter.kind === 'folder' ? withSubfolders(filter.value, folders) : null;
+	const within =
+		filter.kind === 'folder' ? subtree(filter.value, folders) : null;
 	const orgVaults =
 		filter.kind === 'org'
 			? new Set(
@@ -102,7 +92,7 @@ export function visible(
 		if (filter.kind === 'favorites' && !m.favorite) return false;
 		if (filter.kind === 'tag' && !m.tags.includes(filter.value))
 			return false;
-		if (subtree && !(m.folderId && subtree.has(m.folderId))) return false;
+		if (within && !(m.folderId && within.has(m.folderId))) return false;
 		// Only items of the store: a collection has no items of its own (D31).
 		if (
 			filter.kind === 'collection' &&
@@ -126,23 +116,6 @@ export function visible(
 				? createdAt(b.id) - createdAt(a.id)
 				: time(b) - time(a)
 	);
-}
-
-/// Folders as `Parent / Child` options, skipping `skip` and its subfolders.
-export function folderOptions(folders: Folder[], skip?: string) {
-	const out = new Set(skip ? withSubfolders(skip, folders) : []);
-	// A cycle in the data (the server check is not atomic) ends at the repeat.
-	const path = (f: Folder, seen = new Set<string>()): string => {
-		seen.add(f.id);
-		const parent = folders.find((p) => p.id === f.parentId);
-		return parent && !seen.has(parent.id)
-			? `${path(parent, seen)} / ${f.name}`
-			: f.name;
-	};
-	return folders
-		.filter((f) => !out.has(f.id))
-		.map((f) => ({ value: f.id, label: path(f) }))
-		.sort((a, b) => a.label.localeCompare(b.label));
 }
 
 export type DiffPart = 'value' | 'label' | 'type' | 'section';

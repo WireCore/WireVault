@@ -20,6 +20,9 @@ export type RotationInfo = {
 	// due.
 	name: string;
 	icon?: string | null;
+	// The folder tree under the current key and its own revision.
+	folders?: string | null;
+	foldersRevision?: number;
 	keyStale: boolean;
 	// `by` is a user id; `link` the new vault key sealed under the old one.
 	rotating: null | { by: string; heartbeatAt: string; link: string | null };
@@ -30,7 +33,12 @@ export type RotationInfo = {
 export type RotationGrant = Omit<RotationRecipient, 'publicKey'> & {
 	envelope: string;
 };
-/// An item's org assignment: `revision` is the one read, it must still be
+/// A stored folder tree comes along under the new key, or is `dropped` when
+/// it did not open (the server audits it); `revision` is the one read (409
+/// RO-FOLD if it is no longer stored).
+export type RotationFolders =
+	{ data: string; revision: number } | { dropped: true; revision: number };
+/// An item's folder and org collections: `revision` is the one read, it must still be
 /// stored (else the item comes back as a conflict).
 export type RotationOrgMeta = {
 	data: string;
@@ -119,6 +127,7 @@ export const startRotation = (
 		toVersion: number;
 		name?: string;
 		icon?: string;
+		folders?: RotationFolders;
 		link?: string;
 		grants?: RotationGrant[];
 	}

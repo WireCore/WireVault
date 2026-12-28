@@ -6,6 +6,8 @@ import type {
 import { defineStore } from 'pinia';
 import { cryptoApi as crypto } from '../crypto/cryptoApi';
 import { errorCode } from '../lib/errors';
+import { onlineOnly } from '../lib/offlineCache';
+import { subtree, type Node } from '../lib/tree';
 import { uuidv7 } from '../lib/uuid';
 import { useItemsStore } from './items';
 import { useOrgsStore } from './orgs';
@@ -50,6 +52,14 @@ export const useDataStore = defineStore('data', () => {
 		list(scope, 'template');
 	const collections = (scope: DataScope): DataEntry<CollectionDef>[] =>
 		list(scope, 'collection');
+
+	/// The collections of `scope` for `lib/tree`.
+	const collectionNodes = (scope: DataScope): Node[] =>
+		collections(scope).map(({ id, def }) => ({
+			id,
+			parentId: def.parentId ?? null,
+			name: def.name,
+		}));
 
 	/// The user writes the own data vault; an org's only its owners and
 	/// admins (the server answers DV-ROLE to members). Not while WireCloud
@@ -123,7 +133,8 @@ export const useDataStore = defineStore('data', () => {
 	async function put(
 		scope: DataScope,
 		id: string | null,
-		draft: DataRecordJs
+		draft: DataRecordJs,
+		newId = uuidv7()
 	) {
 		if (!canEdit(scope)) throw new Error('DV-ROLE');
 		const current = id ? stored(scope, id) : undefined;
@@ -138,7 +149,7 @@ export const useDataStore = defineStore('data', () => {
 			return (
 				await items.putRecord(
 					vaultId,
-					id ?? uuidv7(),
+					id ?? newId,
 					current?.revision ?? 0,
 					record
 				)
@@ -170,15 +181,49 @@ export const useDataStore = defineStore('data', () => {
 		});
 	}
 
-	/// Creates (`id` null) or renames a collection; unknown keys stay.
-	function saveCollection(scope: DataScope, id: string | null, name: string) {
+	/// Creates (`id` null), renames or moves a collection; unknown keys stay.
+	/// `parentId`: the collection it lies in (null: the top level), never
+	/// itself or one below it (`COLLECTION_CYCLE`). `newId` creates it under
+	/// that id; one another device made under it first counts as made and
+	/// stays as it is.
+	async function saveCollection(
+		scope: DataScope,
+		id: string | null,
+		name: string,
+		parentId: string | null,
+		newId?: string
+	) {
 		const current = id ? stored(scope, id).record : undefined;
 		if (current && current.kind !== 'collection')
 			throw new Error('ITEM_NOT_FOUND');
-		return put(scope, id, { ...current, kind: 'collection', name });
+		// Only for a new parent: a circle someone else made blocks no rename.
+		if (
+			id &&
+			parentId &&
+			parentId !== current?.parentId &&
+			subtree(id, collectionNodes(scope)).has(parentId)
+		)
+			throw new Error('COLLECTION_CYCLE');
+		const record = {
+			...current,
+			kind: 'collection' as const,
+			name,
+			parentId: parentId ?? undefined,
+		};
+		try {
+			return await put(scope, id, record, newId);
+		} catch (error) {
+			if (!newId || errorCode(error) !== 'IT-EX')
+				return onlineOnly(error);
+			await items.load();
+			if (!collections(scope).some((c) => c.id === newId)) throw error;
+			return newId;
+		}
 	}
 
 	/// Deletes a template or collection for good: a data vault has no trash.
+	/// A collection's sublevels go first, the lowest ones before the others,
+	/// so a failure on the way leaves none without its parent.
 	async function remove(
 		scope: DataScope,
 		id: string,
@@ -187,7 +232,11 @@ export const useDataStore = defineStore('data', () => {
 		if (!canEdit(scope)) throw new Error('DV-ROLE');
 		if (stored(scope, id).record.kind !== kind)
 			throw new Error('ITEM_NOT_FOUND');
-		await items.purgeRecord(id).catch(conflict);
+		const ids =
+			kind === 'collection'
+				? [...subtree(id, collectionNodes(scope))].reverse()
+				: [id];
+		for (const each of ids) await items.purgeRecord(each).catch(conflict);
 	}
 
 	/// Records still in the trash (from before deleting was final, or a purge
@@ -208,6 +257,7 @@ export const useDataStore = defineStore('data', () => {
 	return {
 		templates,
 		collections,
+		collectionNodes,
 		canEdit,
 		templateFor,
 		ensureDataVault,
@@ -216,7 +266,7 @@ export const useDataStore = defineStore('data', () => {
 			remove(scope, id, 'template'),
 		saveCollection,
 		deleteCollection: (scope: DataScope, id: string) =>
-			remove(scope, id, 'collection'),
+			remove(scope, id, 'collection').catch(onlineOnly),
 		purgeTrashed,
 	};
 });

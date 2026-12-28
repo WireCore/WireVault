@@ -155,6 +155,8 @@ beforeEach(() => {
 			keyStale: false,
 			exposedAt: null,
 			rotating: null,
+			folders: [],
+			foldersUnreadable: false,
 		},
 	];
 	crypto.totpCode.mockReset();
@@ -769,6 +771,8 @@ test('a vault you may only read says so next to the entry', async () => {
 			keyStale: false,
 			exposedAt: null,
 			rotating: null,
+			folders: [],
+			foldersUnreadable: false,
 		},
 	];
 	const id = put(item('login', 'Router'));

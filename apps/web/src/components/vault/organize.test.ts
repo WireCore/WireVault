@@ -163,6 +163,8 @@ beforeEach(() => {
 			keyStale: false,
 			exposedAt: null,
 			rotating: null,
+			folders: [],
+			foldersUnreadable: false,
 		},
 	];
 	useVaultStore().status = 'unlocked';

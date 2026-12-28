@@ -6,6 +6,11 @@ export type VaultDto = {
 	name: string;
 	// The picture, sealed like the name (a server before it sends none).
 	icon?: string | null;
+	// The folder tree, sealed with the vault key, and its own revision (0:
+	// none yet): `revision` does not count its writes. A rotation reseals it
+	// at the same revision. A server before it sends neither.
+	folders?: string | null;
+	foldersRevision?: number;
 	keyVersion: number;
 	revision: number;
 	role: 'read' | 'write' | 'manage';
@@ -207,7 +212,8 @@ export type FolderDto = {
 	deletedAt: string | null;
 };
 export type MetaDto = { itemId: string; data: string; revision: number };
-/// An item's org assignment, sealed under its item key `itemKeyVersion`.
+/// An item's folder and org collections (of private vaults too), sealed
+/// under its item key `itemKeyVersion`.
 export type OrgMetaDto = MetaDto & { itemKeyVersion: number };
 export type SyncDto = {
 	vaults: VaultDto[];
@@ -374,6 +380,19 @@ export const updateVault = (
 		body,
 	});
 
+/// The vault's folder tree, sealed with the vault key `keyVersion` (write
+/// right). `revision` is the tree's own, 0 while there is none.
+export const putFolders = (
+	id: string,
+	revision: number,
+	body: { data: string; keyVersion: number }
+) =>
+	apiFetch<Revision>(`/api/v1/vaults/${enc(id)}/folders`, {
+		method: 'PUT',
+		ifMatch: revision,
+		body,
+	});
+
 /// `withItems`: an own private vault goes with its items.
 export const deleteVault = (id: string, revision: number, withItems = false) =>
 	remove(
@@ -452,8 +471,8 @@ export const putMeta = (id: string, data: string, revision?: number) =>
 		body: { data },
 	});
 
-/// The org assignment of an item of an org vault (write right). `revision`
-/// as `putMeta`.
+/// The folder and org collections of an item (write right). `revision` as
+/// `putMeta`.
 export const putOrgMeta = (
 	id: string,
 	body: { data: string; itemKeyVersion: number },

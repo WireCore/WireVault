@@ -9,9 +9,9 @@
 		Input,
 		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
+	import { pathOptions } from '@wirevault/client/lib/tree';
 	import { useItemsStore, type Folder } from '@wirevault/client/stores/items';
 	import { useErrorText } from '@wirevault/ui/errorText';
-	import { folderOptions } from './model';
 
 	const props = defineProps<{
 		mode: 'new' | 'rename' | 'move';
@@ -31,7 +31,7 @@
 
 	// A folder never goes into itself or its own subfolders.
 	const parents = computed(() =>
-		folderOptions(props.folders, props.folder?.id)
+		pathOptions(props.folders, props.folder?.id)
 	);
 	const title = computed(() => t(`organize.${props.mode}Folder`));
 

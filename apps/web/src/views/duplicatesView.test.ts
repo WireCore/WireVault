@@ -102,6 +102,8 @@ beforeEach(() => {
 			keyStale: false,
 			exposedAt: null,
 			rotating: null,
+			folders: [],
+			foldersUnreadable: false,
 		},
 	];
 	put('old', login('Mail', 'one'), '2026-01-01T00:00:00Z');

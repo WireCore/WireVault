@@ -43,6 +43,14 @@ export const unreachable = (error: unknown): boolean =>
 	// A wrapped failure (REVOKE_SYNC_FAILED) is as reachable as its cause.
 	(error instanceof Error && !!error.cause && unreachable(error.cause));
 
+/// For writes that never wait in the offline queue (folders, places,
+/// collections): a code the UI can name instead of the network's own error.
+export const onlineOnly = (error: unknown): never => {
+	throw unreachable(error)
+		? new Error('ORGANIZE_OFFLINE', { cause: error })
+		: error;
+};
+
 /// `send`: the host's network `fetch` (the global one by default).
 /// `onOffline`: told whenever a read of the copy's paths finds the server
 /// unreachable (true) or reachable (false).

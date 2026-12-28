@@ -1,3 +1,4 @@
+import { subtree } from '@wirevault/client/lib/tree';
 import type {
 	DecryptedItem,
 	Folder,
@@ -30,17 +31,6 @@ const live = (items: Map<string, DecryptedItem>) =>
 const byTitle = (a: DecryptedItem, b: DecryptedItem) =>
 	a.item.title.localeCompare(b.item.title);
 
-/// The folder and all its subfolders.
-export function withSubfolders(id: string, folders: Folder[]) {
-	const ids = new Set([id]);
-	for (let size = 0; size !== ids.size;) {
-		size = ids.size;
-		for (const f of folders)
-			if (f.parentId && ids.has(f.parentId)) ids.add(f.id);
-	}
-	return ids;
-}
-
 /// The live items a scope shows.
 export function inScope(lists: Lists, scope: Scope): DecryptedItem[] {
 	const all = live(lists.items);
@@ -54,7 +44,7 @@ export function inScope(lists: Lists, scope: Scope): DecryptedItem[] {
 		case 'vault':
 			return all.filter((e) => e.vaultId === scope.id);
 		case 'folder': {
-			const tree = withSubfolders(scope.id, lists.folders);
+			const tree = subtree(scope.id, lists.folders);
 			return all.filter((e) => {
 				const folder = lists.metas.get(e.id)?.folderId;
 				return !!folder && tree.has(folder);

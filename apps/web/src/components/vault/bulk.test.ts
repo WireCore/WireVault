@@ -51,6 +51,8 @@ const vault = (id: string, name: string, role = 'manage') => ({
 	keyStale: false,
 	exposedAt: null,
 	rotating: null,
+	folders: [],
+	foldersUnreadable: false,
 });
 function put(id: string, title: string, vaultId = 'v1') {
 	useItemsStore().items.set(id, {
@@ -303,7 +305,7 @@ test('a move into another org or the private area asks first, naming the shares 
 	);
 	put('e', 'E', 'o1');
 	put('f', 'F', 'o2');
-	items.orgMetas.set('e', { collections: ['c1'] });
+	items.orgMetas.set('e', { collections: ['c1'], folderId: null });
 	vaultApi.listItemGrants.mockResolvedValue([{ id: 'g1' }, { id: 'g2' }]);
 	const move = vi.spyOn(items, 'moveToVault').mockResolvedValue(undefined);
 	await mountVault();

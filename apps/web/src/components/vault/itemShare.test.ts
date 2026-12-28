@@ -66,6 +66,8 @@ const vaultInfo = (over: Partial<VaultInfo>): VaultInfo => ({
 	keyStale: false,
 	exposedAt: null,
 	rotating: null,
+	folders: [],
+	foldersUnreadable: false,
 	...over,
 });
 let n = 0;

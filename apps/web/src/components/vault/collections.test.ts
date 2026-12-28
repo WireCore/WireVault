@@ -43,6 +43,8 @@ const vaultInfo = (over: Partial<VaultInfo>): VaultInfo => ({
 	keyStale: false,
 	exposedAt: null,
 	rotating: null,
+	folders: [],
+	foldersUnreadable: false,
 	...over,
 });
 const orgInfo = (id: string, role: string) => ({
@@ -86,7 +88,7 @@ function put(
 		updatedAt: '2026-01-01T00:00:00Z',
 	});
 	if (collections) items.metas.set(id, meta(collections));
-	if (org) items.orgMetas.set(id, { collections: org });
+	if (org) items.orgMetas.set(id, { collections: org, folderId: null });
 	return id;
 }
 const meta = (collections: string[]): Meta => ({
@@ -288,9 +290,13 @@ test('org collections are created, renamed and deleted by owners and admins only
 	expect(save).toHaveBeenCalledExactlyOnceWith(
 		{ kind: 'user' },
 		null,
-		'Family'
+		'Family',
+		null
 	);
 
+	// Renamed where it lies.
+	const nested = useItemsStore().records.get('oc2')!;
+	nested.record = { ...nested.record, parentId: 'oc9' };
 	await click('[data-testid=collection-oc2]');
 	await click('[data-testid=collection-rename]');
 	expect(q<HTMLInputElement>('[data-testid=collection-name]')!.value).toBe(
@@ -300,7 +306,8 @@ test('org collections are created, renamed and deleted by owners and admins only
 	expect(save).toHaveBeenLastCalledWith(
 		{ kind: 'org', orgId: 'o2' },
 		'oc2',
-		'Printers'
+		'Printers',
+		'oc9'
 	);
 
 	await click('[data-testid=collection-delete]');
@@ -318,7 +325,7 @@ test('collection filter never shows items outside the store', async () => {
 	put('Switch', 'v2', { org: ['oc1'] });
 	// Metas of items this user does not have (D31) and an unreadable item.
 	items.metas.set('ghost', meta(['c1']));
-	items.orgMetas.set('ghost2', { collections: ['oc1'] });
+	items.orgMetas.set('ghost2', { collections: ['oc1'], folderId: null });
 	items.unreadable.set('broken', {
 		vaultId: 'v1',
 		revision: 1,

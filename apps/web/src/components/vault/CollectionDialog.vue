@@ -51,7 +51,11 @@
 				await data.saveCollection(
 					props.scope,
 					props.mode === 'new' ? null : (props.collection?.id ?? ''),
-					name.value.trim()
+					name.value.trim(),
+					// A new one at the top level, a renamed one where it is.
+					(props.mode === 'rename' &&
+						props.collection?.def.parentId) ||
+						null
 				);
 			open.value = false;
 		} catch (e) {

@@ -1,6 +1,10 @@
-import type { DataRecordJs, ItemJs } from '@wirevault/core-wasm';
+import type {
+	DataRecordJs,
+	ItemJs,
+	VaultFoldersJs,
+} from '@wirevault/core-wasm';
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { cryptoApi as crypto } from '../crypto/cryptoApi';
 import { translate } from '../i18n';
 import * as attachmentApi from '../lib/attachmentApi';
@@ -8,7 +12,7 @@ import { downloadOpened } from '../lib/attachmentDownload';
 import { ApiError, errorCode } from '../lib/errors';
 import { safeFileName } from '../lib/fileName';
 import { isImageData } from '../lib/imageData';
-import { unreachable } from '../lib/offlineCache';
+import { onlineOnly, unreachable } from '../lib/offlineCache';
 import {
 	pendingStore,
 	queueUp,
@@ -16,6 +20,7 @@ import {
 	type PendingEntry,
 	type PendingStore,
 } from '../lib/pendingQueue';
+import { pathOf, subtree, type Node } from '../lib/tree';
 import { uuidv7 } from '../lib/uuid';
 import * as api from '../lib/vaultApi';
 import * as orgApi from '../lib/orgApi';
@@ -50,9 +55,11 @@ export type Meta = {
 	// Ids of own collections (records of the own data vault).
 	collections: string[];
 };
-/// The org assignment of an item of an org vault, under its item key:
-/// collections of the vault's org.
-export type OrgMeta = { collections: string[] };
+/// What an item's vault shares about it, under its item key: collections of
+/// the vault's org and the folder of the vault it lies in (null: the top
+/// level; `placeOf` checks that it exists). Unknown keys of later clients
+/// are kept beside these.
+export type OrgMeta = { collections: string[]; folderId: string | null };
 export type DecryptedItem = {
 	id: string;
 	vaultId: string;
@@ -85,6 +92,10 @@ export type VaultInfo = {
 	name: string;
 	// The picture, a data URL.
 	icon?: string | null;
+	// The folder tree as stored (circles and missing parents: `lib/tree`);
+	// empty and marked when it does not open here, then it cannot change.
+	folders: Node[];
+	foldersUnreadable: boolean;
 	role: string;
 	revision: number;
 	keyVersion: number;
@@ -155,6 +166,7 @@ const FIRST_VERSION = 1;
 const MAX_TAGS = 50;
 const MAX_TAG_CHARS = 64;
 const MAX_FOLDER_NAME = 200;
+const MAX_FOLDER_DEPTH = 20;
 // The server's limit for a sealed `ItemUserMeta`.
 const MAX_SEALED_META = 4096;
 const NO_META: Meta = {
@@ -183,9 +195,43 @@ const parseMeta = (value: unknown): Meta => {
 	};
 };
 
-const parseOrgMeta = (value: unknown): OrgMeta => ({
-	collections: strings((value as Partial<OrgMeta> | null)?.collections),
-});
+const NO_ORG_META: OrgMeta = { collections: [], folderId: null };
+
+// Spread first: unknown keys stay for the next write.
+const parseOrgMeta = (value: unknown): OrgMeta => {
+	const m = (value ?? {}) as Partial<OrgMeta>;
+	return {
+		...m,
+		collections: strings(m.collections),
+		folderId: typeof m.folderId === 'string' ? m.folderId : null,
+	};
+};
+
+/// What a caller makes of a vault's folders.
+export type FolderChange = (folders: Node[]) => Node[];
+
+/// `tree` with its folders changed; unknown keys of the tree and of each
+/// folder stay. The core checks number, names and ids; circles and depth
+/// are checked here, only for folders that moved: what others wrote must
+/// not block a change.
+function changeTree(tree: VaultFoldersJs, change: FolderChange) {
+	const old = new Map(tree.folders.map((f) => [f.id, f]));
+	const folders = change(clean(tree.folders)).map((f) => ({
+		...old.get(f.id),
+		...f,
+	}));
+	const moved = new Set<string>();
+	for (const { id, parentId } of folders) {
+		if (!parentId || parentId === old.get(id)?.parentId) continue;
+		const branch = subtree(id, folders);
+		if (branch.has(parentId)) throw new Error('FOLDER_CYCLE');
+		for (const f of branch) moved.add(f);
+	}
+	for (const id of moved)
+		if (pathOf(id, folders).length > MAX_FOLDER_DEPTH)
+			throw new Error('FOLDER_TOO_DEEP');
+	return clean({ ...tree, folders });
+}
 
 export type KeyRef = { handle: number; version: number };
 // `orgId`: the org whose membership, team or org key opened the vault key;
@@ -281,6 +327,9 @@ export const useItemsStore = defineStore('items', () => {
 	let itemKeys = new Map<string, ItemKeyRef>();
 	let metaRevisions = new Map<string, number>();
 	let orgMetaRevisions = new Map<string, number>();
+	// The folder trees as opened, by vault id; one that does not open is
+	// missing here: a write would overwrite it.
+	let trees = new Map<string, { tree: VaultFoldersJs; revision: number }>();
 	let lockedMetas = new Set<string>();
 	// Org metas that do not open here: a write would overwrite them.
 	let unreadableOrgMetas = new Set<string>();
@@ -325,6 +374,7 @@ export const useItemsStore = defineStore('items', () => {
 		itemKeys = new Map();
 		metaRevisions = new Map();
 		orgMetaRevisions = new Map();
+		trees = new Map();
 		dataKey = undefined;
 		pending.value = [];
 		conflicts.value = new Map();
@@ -734,6 +784,17 @@ export const useItemsStore = defineStore('items', () => {
 		return isImageData(icon) ? icon : null;
 	}
 
+	/// A vault's sealed folder tree; none stored is an empty one.
+	const openTree = async (
+		key: number,
+		vaultId: string,
+		version: number,
+		sealed: string | null | undefined
+	): Promise<VaultFoldersJs> =>
+		sealed
+			? crypto.openVaultFolders(key, vaultId, version, sealed)
+			: { folders: [] };
+
 	/// Syncs and opens everything. `afterSync: false` leaves the writes that
 	/// follow a sync (key creation, key requests, purging the trash) to
 	/// another context: the extension's popup leaves them to its background.
@@ -806,6 +867,10 @@ export const useItemsStore = defineStore('items', () => {
 			itemKeys: new Map<string, ItemKeyRef>(),
 			metaRevisions: new Map<string, number>(),
 			orgMetaRevisions: new Map<string, number>(),
+			trees: new Map<
+				string,
+				{ tree: VaultFoldersJs; revision: number }
+			>(),
 		};
 
 		// Old version keys of rotating vaults: only for the items below.
@@ -824,6 +889,17 @@ export const useItemsStore = defineStore('items', () => {
 						writable: !v.rotating || opened.linked,
 					});
 					if (opened.old) oldKeys.set(v.id, opened.old);
+					const tree = await openTree(
+						vk,
+						v.id,
+						v.keyVersion,
+						v.folders
+					).catch(() => undefined);
+					if (tree)
+						next.trees.set(v.id, {
+							tree,
+							revision: v.foldersRevision ?? 0,
+						});
 					(v.data ? next.dataVaults : next.vaults).push({
 						id: v.id,
 						// A name that does not open must not lock out the items.
@@ -831,6 +907,8 @@ export const useItemsStore = defineStore('items', () => {
 							.openVaultName(vk, v.id, v.keyVersion, v.name)
 							.catch(() => translate('vault.unreadableName')),
 						icon: await openIcon(vk, v),
+						folders: tree?.folders ?? [],
+						foldersUnreadable: !tree,
 						role: v.role,
 						revision: v.revision,
 						keyVersion: v.keyVersion,
@@ -863,6 +941,12 @@ export const useItemsStore = defineStore('items', () => {
 				}
 			})
 		);
+
+		// In the order of the sync, whatever each took to open: the first
+		// private vault is the default target.
+		const order = new Map(data.vaults.map((v, at) => [v.id, at]));
+		for (const list of [next.vaults, next.dataVaults])
+			list.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
 
 		await Promise.all(
 			data.items
@@ -1046,7 +1130,7 @@ export const useItemsStore = defineStore('items', () => {
 						)
 					);
 				} catch {
-					// Counts as none, but is not overwritten (setCollection).
+					// Counts as none, but is not overwritten (putOrgMetaNow).
 					next.unreadableOrgMetas.add(m.itemId);
 				}
 			})
@@ -1165,6 +1249,7 @@ export const useItemsStore = defineStore('items', () => {
 		itemKeys = next.itemKeys;
 		metaRevisions = next.metaRevisions;
 		orgMetaRevisions = next.orgMetaRevisions;
+		trees = next.trees;
 		vaults.value = next.vaults;
 		dataVaults.value = next.dataVaults;
 		records.value = next.records;
@@ -1570,13 +1655,29 @@ export const useItemsStore = defineStore('items', () => {
 	/// server checks both rights, docs/CLIENT.md "Moving an item"). A change
 	/// of the item meanwhile (409 S-CF): the newer version is stored, then the
 	/// move goes once more at its revision, as long as the item key is the
-	/// same.
-	async function moveToVault(id: string, vaultId: string) {
+	/// same. It lands in folder `folderId` of that vault, else at the top
+	/// level; `MOVE_PLACE_FAILED`: it moved, but the place was not stored.
+	const moveToVault = (
+		id: string,
+		vaultId: string,
+		folderId: string | null = null
+	) => queued(() => moveNow(id, vaultId, folderId));
+
+	async function moveNow(
+		id: string,
+		vaultId: string,
+		folderId: string | null
+	) {
 		const mine = epoch;
 		const entry = current(id);
 		if (shared.value.has(id) || entry.vaultId === vaultId)
 			throw new Error('ITEM_NOT_FOUND');
-		const from = vaults.value.find((v) => v.id === entry.vaultId);
+		const orgOf = (v: string) =>
+			vaults.value.find((x) => x.id === v)?.orgId;
+		const sameOwner = orgOf(entry.vaultId) === orgOf(vaultId);
+		// Its place comes along and could not be changed after the move.
+		if (folderId && sameOwner && unreadableOrgMetas.has(id))
+			throw new Error('ORG_META_UNREADABLE');
 		const key = itemKeys.get(id);
 		if (!key) throw new Error('ITEM_UNREADABLE');
 		const vk = writeKey(vaultId);
@@ -1627,11 +1728,18 @@ export const useItemsStore = defineStore('items', () => {
 			revision: result.revision,
 		});
 		itemKeys.set(id, { ...key, vaultVersion: vk.version });
-		// The server dropped the assignment to the old org's collections.
-		if (from?.orgId !== vaults.value.find((v) => v.id === vaultId)?.orgId) {
+		// The server dropped the old org's collections and the place.
+		if (!sameOwner) {
 			orgMetas.value.delete(id);
 			orgMetaRevisions.delete(id);
+			unreadableOrgMetas.delete(id);
 		}
+		if ((orgMetas.value.get(id)?.folderId ?? null) !== folderId)
+			await rekeyed(() => putOrgMetaNow(id, () => ({ folderId }))).catch(
+				(cause: unknown) => {
+					throw new Error('MOVE_PLACE_FAILED', { cause });
+				}
+			);
 	}
 
 	/// For the data store only: seals `record` as item `id` of data vault
@@ -1868,17 +1976,20 @@ export const useItemsStore = defineStore('items', () => {
 	/// sealed under the item key (the server checks the write right).
 	async function putOrgMetaNow(
 		id: string,
-		orgId: string,
-		change: (collections: string[]) => string[]
+		change: (base: OrgMeta) => Partial<OrgMeta>
 	) {
 		const { vaultId } = current(id);
+		const orgId = vaults.value.find((v) => v.id === vaultId)?.orgId ?? null;
+		// It does not open here: never overwrite it.
+		if (unreadableOrgMetas.has(id)) throw new Error('ORG_META_UNREADABLE');
 		// As `save`: nothing under an item key a forged vault key opened.
 		writeKey(vaultId);
 		const key = itemKeys.get(id);
 		if (!key) throw new Error('ITEM_UNREADABLE');
 		const mine = epoch;
-		const put = async (base: string[], revision: number) => {
-			const next = { collections: known(change(base), orgId) };
+		const put = async (base: OrgMeta, revision: number) => {
+			const next = clean({ ...base, ...change(base) });
+			next.collections = known(next.collections, orgId);
 			const data = await crypto.sealItemOrgMeta(
 				key.handle,
 				id,
@@ -1900,7 +2011,7 @@ export const useItemsStore = defineStore('items', () => {
 		};
 		try {
 			await put(
-				orgMetas.value.get(id)?.collections ?? [],
+				orgMetas.value.get(id) ?? NO_ORG_META,
 				orgMetaRevisions.get(id) ?? 0
 			);
 		} catch (error) {
@@ -1920,8 +2031,8 @@ export const useItemsStore = defineStore('items', () => {
 								id,
 								row.itemKeyVersion
 							)
-						).collections
-					: [],
+						)
+					: NO_ORG_META,
 				row?.revision ?? 0
 			);
 		}
@@ -1937,6 +2048,106 @@ export const useItemsStore = defineStore('items', () => {
 	}
 	const putMeta = (id: string, patch: MetaPatch) =>
 		queued(() => putMetaNow(id, patch));
+
+	/// The key moved on (a rotation, 409 RO-VER): reload, then once more.
+	const rekeyed = (action: () => Promise<void>) =>
+		action().catch(async (error: unknown) => {
+			if (errorCode(error) !== 'RO-VER') throw error;
+			await load();
+			return action();
+		});
+
+	// Org metas and folder trees: in order, and only with the server.
+	const organize = (action: () => Promise<void>) =>
+		queued(() => rekeyed(action)).catch(onlineOnly);
+
+	/// Puts item `id` into folder `folderId` of its vault (null: the top
+	/// level). Not for an item shared with me: its place is its vault's.
+	async function placeItem(id: string, folderId: string | null) {
+		if (shared.value.has(id)) throw new Error('ITEM_NOT_FOUND');
+		return organize(() => putOrgMetaNow(id, () => ({ folderId })));
+	}
+
+	const folderIds = computed(
+		() =>
+			new Map(
+				vaults.value.map((v) => [
+					v.id,
+					new Set(v.folders.map((f) => f.id)),
+				])
+			)
+	);
+
+	/// The folder item `id` lies in; null at the top level, for a folder
+	/// that is gone and for an item shared with me.
+	function placeOf(id: string) {
+		const folderId = orgMetas.value.get(id)?.folderId;
+		const vaultId = items.value.get(id)?.vaultId;
+		return folderId &&
+			vaultId &&
+			!shared.value.has(id) &&
+			folderIds.value.get(vaultId)?.has(folderId)
+			? folderId
+			: null;
+	}
+
+	async function changeFoldersNow(vaultId: string, change: FolderChange) {
+		const mine = epoch;
+		const key = writeKey(vaultId);
+		const stored = trees.get(vaultId);
+		if (!stored) throw new Error('FOLDERS_UNREADABLE');
+		const put = async (base: VaultFoldersJs, revision: number) => {
+			const tree = changeTree(base, change);
+			const data = await crypto.sealVaultFolders(
+				key.handle,
+				vaultId,
+				key.version,
+				tree
+			);
+			const result = await proven(() =>
+				api.putFolders(vaultId, revision, {
+					data,
+					keyVersion: key.version,
+				})
+			);
+			// Locked, or a load meanwhile brought a newer tree.
+			if (
+				mine !== epoch ||
+				(trees.get(vaultId)?.revision ?? 0) > result.revision
+			)
+				return;
+			trees.set(vaultId, { tree, revision: result.revision });
+			const info = vaults.value.find((v) => v.id === vaultId);
+			if (info) info.folders = tree.folders;
+		};
+		try {
+			await put(stored.tree, stored.revision);
+		} catch (error) {
+			const now = (
+				(error as ApiError).body as {
+					current?: { data: string | null; revision: number };
+				} | null
+			)?.current;
+			if (errorCode(error) !== 'S-CF' || !now) throw error;
+			// Changed elsewhere: apply the change on top of the stored tree.
+			const theirs = await openTree(
+				key.handle,
+				vaultId,
+				key.version,
+				now.data
+			).catch(() => {
+				throw new Error('FOLDERS_UNREADABLE');
+			});
+			await put(theirs, now.revision);
+		}
+	}
+
+	/// Changes the folder tree of a vault (write right). `change` gets plain
+	/// copies and returns the new list; it runs again on the stored tree when
+	/// that changed meanwhile, so it must work from what it is given. A tree
+	/// that does not open is never overwritten (`FOLDERS_UNREADABLE`).
+	const changeFolders = (vaultId: string, change: FolderChange) =>
+		organize(() => changeFoldersNow(vaultId, change));
 
 	/// Puts item `id` into collection `collectionId` (`on`) or takes it out:
 	/// an own collection in the own meta, an org's in the item's org meta
@@ -1961,15 +2172,8 @@ export const useItemsStore = defineStore('items', () => {
 		const vaultId = current(id).vaultId;
 		if (vaults.value.find((v) => v.id === vaultId)?.orgId !== orgId)
 			throw new Error('IOM-ORG');
-		// Its stored assignment does not open here: never overwrite it.
-		if (unreadableOrgMetas.has(id)) throw new Error('ORG_META_UNREADABLE');
-		return queued(() =>
-			putOrgMetaNow(id, orgId, change).catch(async (error: unknown) => {
-				// The item key moved on (a rotation): reload, then once more.
-				if (errorCode(error) !== 'RO-VER') throw error;
-				await load();
-				return putOrgMetaNow(id, orgId, change);
-			})
+		return organize(() =>
+			putOrgMetaNow(id, (m) => ({ collections: change(m.collections) }))
 		);
 	}
 
@@ -2022,12 +2226,7 @@ export const useItemsStore = defineStore('items', () => {
 		if (!folder) throw new Error('FOLDER_NOT_FOUND');
 		await proven(() => api.deleteFolder(id, folder.revision));
 		// The server removes the subfolders with it.
-		const gone = new Set([id]);
-		for (let size = 0; size !== gone.size;) {
-			size = gone.size;
-			for (const f of folders.value)
-				if (f.parentId && gone.has(f.parentId)) gone.add(f.id);
-		}
+		const gone = subtree(id, folders.value);
 		folders.value = folders.value.filter((f) => !gone.has(f.id));
 	}
 
@@ -2656,6 +2855,9 @@ export const useItemsStore = defineStore('items', () => {
 		restoreVersion,
 		setMeta: putMeta,
 		setCollection,
+		changeFolders,
+		placeItem,
+		placeOf,
 		createFolder,
 		renameFolder,
 		moveFolder,

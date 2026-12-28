@@ -28,6 +28,7 @@
 		confirm,
 		type MenuEntry,
 	} from '@wirecore/wirelayer-vue';
+	import { pathOptions } from '@wirevault/client/lib/tree';
 	import { canShare as canShareItem } from '@wirevault/client/lib/shareRules';
 	import { useHealthStore } from '@wirevault/client/stores/health';
 	import {
@@ -49,7 +50,7 @@
 	import WifiQr from './WifiQr.vue';
 	import ItemFields from '@wirevault/ui/ItemFields.vue';
 	import { useTypeLabels } from '@wirevault/ui/itemTypes';
-	import { NO_META, canEditItem, folderOptions } from './model';
+	import { NO_META, canEditItem } from './model';
 
 	const props = defineProps<{ entry: DecryptedItem }>();
 	const emit = defineEmits<{ copied: []; edit: [] }>();
@@ -60,7 +61,7 @@
 	const errorText = useErrorText();
 
 	const meta = computed(() => items.metas.get(props.entry.id) ?? NO_META);
-	const folders = computed(() => folderOptions(items.folders));
+	const folders = computed(() => pathOptions(items.folders));
 	// A folder that was deleted counts as none.
 	const folderId = computed(() =>
 		items.folders.some((f) => f.id === meta.value.folderId)

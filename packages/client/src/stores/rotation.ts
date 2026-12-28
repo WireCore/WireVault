@@ -75,6 +75,9 @@ const staleAttachments = (error: unknown) =>
 		: undefined;
 // What the core says when sealed data itself does not open.
 const UNREADABLE = ['DECRYPT_FAILED', 'INVALID_ENVELOPE'];
+// The same for a folder tree: one outside the format opens for nobody, and a
+// writer must not hold up a rotation with it.
+const UNREADABLE_TREE = [...UNREADABLE, 'ITEM_INVALID', 'ITEM_TOO_LARGE'];
 // An item that cannot move: the UI offers to purge it, in its own vault.
 const itemError = (itemId: string, vaultId: string) =>
 	Object.assign(new Error('ROTATION_ITEM'), { itemId, vaultId });
@@ -861,6 +864,35 @@ export const useRotationStore = defineStore('rotation', () => {
 						crypto.sealVaultIcon(key, v.id, toVersion, plain)
 					)
 					.catch(() => null));
+			// The folder tree is dropped only when it does not open; any
+			// other failure (a freed handle, the worker) stops the start.
+			let folders: rotationApi.RotationFolders | undefined;
+			if (info.folders) {
+				const revision = info.foldersRevision ?? 0;
+				const tree = await crypto
+					.openVaultFolders(
+						old.handle,
+						v.id,
+						fromVersion,
+						info.folders
+					)
+					.catch((error: unknown) => {
+						if (UNREADABLE_TREE.includes((error as Error)?.message))
+							return null;
+						throw error;
+					});
+				folders = tree
+					? {
+							data: await crypto.sealVaultFolders(
+								key,
+								v.id,
+								toVersion,
+								tree
+							),
+							revision,
+						}
+					: { dropped: true, revision };
+			}
 			const link = await crypto.sealVaultKeyLink(
 				old.handle,
 				key,
@@ -876,6 +908,7 @@ export const useRotationStore = defineStore('rotation', () => {
 					toVersion,
 					name,
 					...(icon && { icon }),
+					...(folders && { folders }),
 					link,
 					grants,
 				})
@@ -1328,7 +1361,14 @@ export const useRotationStore = defineStore('rotation', () => {
 				rotated =
 					(await step(
 						`vault:${v.id}`,
-						() => rotateVault(v, mine),
+						() =>
+							rotateVault(v, mine).catch((error: unknown) => {
+								// The folder tree changed since it was read:
+								// nothing started, read all of it once more.
+								if (errorCode(error) !== 'RO-FOLD') throw error;
+								alive(mine);
+								return rotateVault(v, mine);
+							}),
 						false
 					)) || rotated;
 		}
