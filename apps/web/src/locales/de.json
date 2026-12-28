@@ -620,7 +620,7 @@
 			"SSH_KEY_INVALID": "Ein SSH-Schlüssel konnte nicht gelesen werden",
 			"FIELD_TRUNCATED": "Ein Feld war zu lang und wurde gekürzt",
 			"FIELD_INVALID": "Ein Feld war ungültig und wurde weggelassen",
-			"FOLDER_TRUNCATED": "Ein Ordnername war zu lang und wurde gekürzt",
+			"FOLDER_TRUNCATED": "Ein Ordnername wurde gekürzt, oder ein Ordner passte nicht mehr in den Tresor (höchstens 1000 Ordner und 20 Ebenen); seine Einträge liegen eine Ebene höher",
 			"ITEM_TOO_LARGE": "Ein Eintrag war zu groß und wurde übersprungen",
 			"ITEM_INVALID": "Ein Eintrag war ungültig und wurde übersprungen",
 			"TYPE_UNSUPPORTED": "Ein Eintragstyp wird nicht unterstützt und wurde übersprungen",

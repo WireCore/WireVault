@@ -9,7 +9,11 @@ import {
 	RouterView,
 	type Router,
 } from 'vue-router';
-import type { ExportPayloadJs, ItemJs } from '@wirevault/core-wasm';
+import type {
+	ExportPayloadJs,
+	ItemJs,
+	VaultFoldersJs,
+} from '@wirevault/core-wasm';
 import type {
 	HistoryEntryDto,
 	ImportItem,
@@ -34,6 +38,17 @@ const crypto = vi.hoisted(() => ({
 				item: ItemJs
 			) => Promise<string>
 		>(),
+	sealItemOrgMeta: vi.fn(),
+	openVaultFolders: vi.fn(),
+	sealVaultFolders:
+		vi.fn<
+			(
+				key: number,
+				vaultId: string,
+				version: number,
+				tree: VaultFoldersJs
+			) => Promise<string>
+		>(),
 	sealUserData: vi.fn(),
 	openUserData: vi.fn(),
 	releaseKey: vi.fn(),
@@ -54,14 +69,7 @@ const audit = vi.hoisted(() => ({ at: [] as number[], report: vi.fn() }));
 const terminate = vi.hoisted(() => vi.fn());
 const api = vi.hoisted(() => ({
 	sync: vi.fn(),
-	createFolder:
-		vi.fn<
-			(body: {
-				id: string;
-				parentId: string | null;
-				name: string;
-			}) => Promise<unknown>
-		>(),
+	putFolders: vi.fn(),
 	importItems:
 		vi.fn<(vaultId: string, items: ImportItem[]) => Promise<unknown>>(),
 	vaultHistory:
@@ -163,7 +171,9 @@ beforeEach(async () => {
 	crypto.releaseKey.mockResolvedValue(undefined);
 	importApi.sealExport.mockResolvedValue('SEALED');
 	importApi.exportCsv.mockResolvedValue('csv,data');
-	api.createFolder.mockResolvedValue({ revision: 1 });
+	crypto.sealItemOrgMeta.mockResolvedValue('place');
+	crypto.sealVaultFolders.mockResolvedValue('tree');
+	api.putFolders.mockResolvedValue({ revision: 1 });
 	api.importItems.mockResolvedValue({ imported: 0 });
 	api.vaultHistory.mockResolvedValue({ entries: [], next: null });
 	api.sync.mockResolvedValue({
@@ -344,7 +354,7 @@ test('export includes trashed items and decrypted history fetched page by page',
 	]);
 	const payload = importApi.sealExport.mock.calls[0][1];
 	expect(payload.folders).toEqual([
-		{ id: 'f1', parentId: null, name: 'Work' },
+		{ id: expect.any(String) as string, parentId: null, name: 'Work' },
 	]);
 	expect(
 		payload.items.map((i: { item: ItemJs }) => i.item.title).sort()
@@ -353,7 +363,7 @@ test('export includes trashed items and decrypted history fetched page by page',
 		(i: { item: ItemJs }) => i.item.title === 'Alpha'
 	);
 	expect(a).toMatchObject({
-		folderId: 'f1',
+		folderId: payload.folders[0].id,
 		tags: ['t'],
 		favorite: true,
 		trashed: false,
@@ -494,7 +504,10 @@ test('export contains only the chosen vaults and their folders', async () => {
 	const payload = importApi.exportCsv.mock.calls[0][0];
 	expect(titlesOf(payload)).toEqual(['Alpha']);
 	// f1 and its parent f0; f2 is used by no exported item.
-	expect(payload.folders.map((f) => f.id).sort()).toEqual(['f0', 'f1']);
+	const [f0, f1] = payload.folders;
+	expect(payload.folders).toHaveLength(2);
+	expect([f0.parentId, f1.parentId]).toEqual([null, f0.id]);
+	expect(payload.items[0].folderId).toBe(f1.id);
 });
 
 test('member cannot choose org vaults when export is blocked', async () => {
@@ -613,7 +626,7 @@ test('a folder whose parent is gone is exported at the top', async () => {
 	await confirmCsv();
 	const payload = importApi.exportCsv.mock.calls[0][0];
 	expect(payload.folders).toEqual([
-		{ id: 'f1', parentId: null, name: 'Work' },
+		{ id: expect.any(String) as string, parentId: null, name: 'Work' },
 	]);
 });
 
@@ -673,19 +686,24 @@ test('import wizard: detect → password → preview → batches of ≤100 items
 	expect(preview).toContain(en.transfer.warning.LINKED_FIELD);
 	// The vault already holds items: the preview says so.
 	expect(preview).toContain(en.transfer.nonEmpty);
-	api.createFolder.mockClear();
 	await click('[data-testid=import-start]');
 
-	// Folders by path, parents first; the existing "Work" is not among them.
-	expect(
-		api.createFolder.mock.calls.map((c) => [
-			c[0].parentId === null,
-			'name' in c[0],
-		])
-	).toEqual([
-		[true, true],
-		[false, true],
+	// All folders in one change of the vault's tree, before the items.
+	expect(api.putFolders.mock.calls).toEqual([
+		['v1', 0, { data: 'tree', keyVersion: 1 }],
 	]);
+	expect(api.putFolders.mock.invocationCallOrder[0]).toBeLessThan(
+		api.importItems.mock.invocationCallOrder[0]
+	);
+	const [a, b] = crypto.sealVaultFolders.mock.calls[0][3].folders;
+	expect([a, b]).toEqual([
+		{ id: expect.any(String) as string, parentId: null, name: 'A' },
+		{ id: expect.any(String) as string, parentId: a.id, name: 'B' },
+	]);
+	expect(crypto.sealItemOrgMeta.mock.calls[0][3]).toEqual({
+		collections: [],
+		folderId: b.id,
+	});
 	const batches = api.importItems.mock.calls.map(
 		(c) =>
 			c[1] as {
@@ -704,6 +722,7 @@ test('import wizard: detect → password → preview → batches of ≤100 items
 		vaultKeyVersion: 1,
 		schemaVersion: 1,
 		meta: 'meta',
+		orgMeta: { data: 'place', itemKeyVersion: 1 },
 	});
 	const last = all.at(-1)!;
 	expect(last.trashed).toBe(true);
@@ -810,6 +829,25 @@ test('wrong password shows DECRYPT_FAILED message; IMPORT_FORMAT shows the row',
 	await choose(w);
 	expect(text('[data-testid=import-error]')).toContain('line 7');
 	expect(terminate).toHaveBeenCalled();
+});
+
+test('folders that cannot be saved stop the import with the error shown', async () => {
+	const w = await mountWizard();
+	importApi.detectImport.mockResolvedValue({ kind: 'bitwardenCsv' });
+	importApi.importFile.mockResolvedValue({
+		folders: ['A'],
+		items: [imported('one', { folder: 'A' })],
+		warnings: [],
+	});
+	api.putFolders.mockRejectedValue(
+		Object.assign(new Error('RL'), { code: 'RL', status: 429 })
+	);
+	await choose(w);
+	await click('[data-testid=import-start]');
+	expect(text('[data-testid=import-error]')).not.toBe('');
+	expect(q('[data-testid=import-file]')).not.toBeNull();
+	expect(api.putFolders).toHaveBeenCalledOnce();
+	expect(api.importItems).not.toHaveBeenCalled();
 });
 
 test('a failing batch stops the import and reports saved batches', async () => {

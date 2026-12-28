@@ -27,6 +27,12 @@ import {
 import { reportExport } from '@wirevault/client/lib/auditApi';
 import { errorCode } from '@wirevault/client/lib/errors';
 import { safeFileName } from '@wirevault/client/lib/fileName';
+import {
+	pathOf,
+	toTree,
+	type Branch,
+	type Node,
+} from '@wirevault/client/lib/tree';
 import { uuidv7 } from '@wirevault/client/lib/uuid';
 import * as api from '@wirevault/client/lib/vaultApi';
 import type { ImportItem } from '@wirevault/client/lib/vaultApi';
@@ -49,6 +55,10 @@ const MAX_HISTORY = 100;
 // The server's limit per item (`ATTACHMENTS_PER_ITEM`).
 const MAX_ATTACHMENTS = 100;
 const MAX_FOLDER_NAME = 200;
+const MAX_FOLDERS = 1000;
+const MAX_FOLDER_DEPTH = 20;
+// A file with deeper folders does not open again (core, `MAX_FOLDER_DEPTH`).
+const MAX_FILE_DEPTH = 100;
 const FIRST_VERSION = 1;
 const SCHEMA_VERSION = 1;
 
@@ -164,7 +174,9 @@ type ExportAttachments = {
 	skipped: SkippedAttachment[];
 };
 
-/// out. Folders: those an exported item sits in, plus their ancestors. With
+/// out. Folders: all of the chosen vaults, and the old personal ones (not
+/// converted yet) of items without a place in their vault, plus their
+/// ancestors. All get new ids: two vaults can hold the same one. With
 /// `attachments` each item lists its readable attachments under new ids;
 /// the map gets where each one comes from.
 export async function buildPayload(
@@ -225,15 +237,54 @@ export async function buildPayload(
 
 	const items: ExportItemJs[] = [];
 	const chosenIds = new Set(chosen.map((v) => v.id));
+	const oldFolderOf = (id: string) => {
+		const folderId = store.metas.get(id)?.folderId;
+		return store.folders.find((f) => f.id === folderId)?.id;
+	};
+	const used = new Set<string>();
+	for (const { id, vaultId, deletedAt } of store.items.values()) {
+		if (!chosenIds.has(vaultId) || (!options.trashed && deletedAt))
+			continue;
+		const old = store.placeOf(id) ? undefined : oldFolderOf(id);
+		if (old && !used.has(old))
+			for (const f of pathOf(old, store.folders)) used.add(f.id);
+	}
+	const folders: ExportPayloadJs['folders'] = [];
+	// The id in the file by `<vault>/<folder>`; the vault of an old one is ''.
+	const fileIds = new Map<string, string>();
+	function addFolders(
+		vaultId: string,
+		branches: Branch[],
+		parentId: string | null = null,
+		depth = 1
+	) {
+		for (const b of branches) {
+			let id = parentId;
+			if (!id || depth <= MAX_FILE_DEPTH) {
+				id = uuidv7();
+				folders.push({ id, parentId, name: b.name });
+			}
+			fileIds.set(`${vaultId}/${b.id}`, id);
+			addFolders(vaultId, b.children, id, depth + 1);
+		}
+	}
+	// Read again: a sync during the history may have brought new trees.
+	for (const v of store.vaults)
+		if (chosenIds.has(v.id)) addFolders(v.id, toTree(v.folders));
+	addFolders('', toTree(store.folders.filter((f) => used.has(f.id))));
 	for (const entry of store.items.values()) {
 		if (!chosenIds.has(entry.vaultId)) continue;
 		if (!options.trashed && entry.deletedAt) continue;
 		const meta = store.metas.get(entry.id);
+		const place = store.placeOf(entry.id);
 		items.push({
 			item: entry.item,
-			folderId: store.folders.some((f) => f.id === meta?.folderId)
-				? meta!.folderId
-				: null,
+			folderId:
+				fileIds.get(
+					place
+						? `${entry.vaultId}/${place}`
+						: `/${oldFolderOf(entry.id)}`
+				) ?? null,
 			tags: meta?.tags ?? [],
 			favorite: meta?.favorite ?? false,
 			trashed: !!entry.deletedAt,
@@ -267,27 +318,9 @@ export async function buildPayload(
 			}),
 		});
 	}
-	const used = new Set<string>();
-	for (const { folderId } of items) {
-		let id = folderId;
-		while (id && !used.has(id)) {
-			const folder = store.folders.find((f) => f.id === id);
-			if (!folder) break;
-			used.add(id);
-			id = folder.parentId;
-		}
-	}
 	return clean({
 		exportedAt: new Date().toISOString(),
-		folders: store.folders
-			.filter((f) => used.has(f.id))
-			.map((f) => ({
-				id: f.id,
-				// A parent that is gone here would dangle in the file.
-				parentId:
-					f.parentId && used.has(f.parentId) ? f.parentId : null,
-				name: f.name,
-			})),
+		folders,
 		items,
 	});
 }
@@ -481,7 +514,54 @@ export type ImportOutcome = {
 	warnings: ImportWarningJs[];
 };
 
-/// Seals the result under new ids and keys and sends it in batches of at most
+/// `folders` of a vault with those of `paths` (`/` separates levels) added.
+/// A path reuses folders of exactly its names; what would lie deeper than a
+/// vault allows, or be one too many, falls back to the folder above. `at`:
+/// the folder of each path (null: the top level); `cut`: the paths that did
+/// not fit, or had a name that is too long.
+function withPaths(folders: Node[], paths: Iterable<string>) {
+	const all = [...folders];
+	const known = new Set(folders.map((f) => f.id));
+	const place = (parent: string | null, name: string) =>
+		`${parent ?? ''}/${name}`;
+	const byPlace = new Map<string, string>();
+	for (const f of folders) {
+		// A missing parent counts as the top level.
+		const parent = f.parentId && known.has(f.parentId) ? f.parentId : null;
+		const key = place(parent, f.name);
+		if (!byPlace.has(key)) byPlace.set(key, f.id);
+	}
+	const at = new Map<string, string | null>();
+	const cut = new Set<string>();
+	for (const path of paths) {
+		let parentId: string | null = null;
+		let depth = 0;
+		for (const level of path.split('/')) {
+			const chars = [...level.trim()];
+			if (!chars.length) continue;
+			if (chars.length > MAX_FOLDER_NAME) cut.add(path);
+			const name = chars.slice(0, MAX_FOLDER_NAME).join('');
+			const key = place(parentId, name);
+			let id = byPlace.get(key);
+			depth++;
+			if (!id) {
+				if (depth > MAX_FOLDER_DEPTH || all.length >= MAX_FOLDERS) {
+					cut.add(path);
+					break;
+				}
+				id = uuidv7();
+				all.push({ id, parentId, name });
+				byPlace.set(key, id);
+			}
+			parentId = id;
+		}
+		at.set(path, parentId);
+	}
+	return { folders: all, at, cut };
+}
+
+/// Makes the folders in the target vault, in one change of its tree, then
+/// seals the result under new ids and keys and sends it in batches of at most
 /// 100 items and 6 MiB. An item over 6 MiB goes alone; over the body limit it
 /// loses its oldest history versions until it fits.
 export async function runImport(
@@ -494,49 +574,46 @@ export async function runImport(
 	archive?: ImportArchive
 ): Promise<ImportOutcome> {
 	const store = useItemsStore();
-	const ctx = store.transferContext();
-	const guard = guardOf(ctx.alive, signal);
+	const guard = guardOf(store.transferContext().alive, signal);
 	const vaultId = targetVault(store.vaults, target);
-	if (!vaultId || ctx.dataKey === undefined)
-		throw new Error('VAULT_NOT_FOUND');
-	// Open, but without a write key: a rotation runs and this device has no
-	// verified link to the new key.
-	if (!ctx.vaultKeys.has(vaultId))
-		throw new Error(
-			store.vaults.find((v) => v.id === vaultId)?.rotating
-				? 'ROTATION_KEY_MISSING'
-				: 'VAULT_NOT_FOUND'
-		);
-	const vk = ctx.vaultKeys.get(vaultId)!;
-	const dataKey = ctx.dataKey;
+	if (!vaultId) throw new Error('VAULT_NOT_FOUND');
+	function keys(vaultId: string) {
+		const { vaultKeys, dataKey, userId } = store.transferContext();
+		if (dataKey === undefined) throw new Error('VAULT_NOT_FOUND');
+		const vk = vaultKeys.get(vaultId);
+		// Open, but without a write key: a rotation runs and this device has
+		// no verified link to the new key.
+		if (!vk)
+			throw new Error(
+				store.vaults.find((v) => v.id === vaultId)?.rotating
+					? 'ROTATION_KEY_MISSING'
+					: 'VAULT_NOT_FOUND'
+			);
+		return { vk, dataKey, userId };
+	}
+	keys(vaultId);
 	const warnings = [...result.warnings];
 	const warn = (rowOrIndex: number, code: string, detail = '') =>
 		warnings.push({ rowOrIndex, code, detail });
 
-	// Folders by path: reuse what exists, create the rest, parents first.
-	const folderIds = new Map<string, string>();
-	async function folderOf(path: string | null) {
-		let parent: string | null = null;
-		let walked = '';
-		for (const raw of (path ?? '').split('/')) {
-			const name = raw.trim().slice(0, MAX_FOLDER_NAME);
-			if (!name) continue;
-			walked += '/' + name;
-			let id: string | undefined =
-				folderIds.get(walked) ??
-				store.folders.find(
-					(f) => f.parentId === parent && f.name === name
-				)?.id;
-			if (!id) {
-				guard();
-				id = (await store.createFolder(name, parent)).id;
-			}
-			folderIds.set(walked, id);
-			parent = id;
-		}
-		return parent;
-	}
-	for (const path of result.folders) await folderOf(path);
+	const paths = [
+		...new Set([
+			...result.folders,
+			...result.items.flatMap((i) => i.folder ?? []),
+		]),
+	];
+	let placed = withPaths([], []);
+	guard();
+	if (paths.length)
+		await store.changeFolders(vaultId, (folders) => {
+			placed = withPaths(folders, paths);
+			return placed.folders;
+		});
+	guard();
+	for (const [i, path] of paths.entries())
+		if (placed.cut.has(path)) warn(i + 1, 'FOLDER_TRUNCATED', path);
+	// Only now: the change may have loaded a new vault key.
+	const { vk, dataKey, userId } = keys(vaultId);
 
 	const sealed: {
 		entry: ImportItem;
@@ -581,9 +658,19 @@ export async function runImport(
 						itemKeyVersion: FIRST_VERSION,
 					}))
 				);
-			const folderId = await folderOf(imported.folder);
+			const folderId = placed.at.get(imported.folder ?? '');
+			if (folderId)
+				entry.orgMeta = {
+					data: await cryptoApi.sealItemOrgMeta(
+						key,
+						id,
+						FIRST_VERSION,
+						{ collections: [], folderId }
+					),
+					itemKeyVersion: FIRST_VERSION,
+				};
 			const meta = (tags: string[]) => ({
-				folderId,
+				folderId: null,
 				tags,
 				favorite: imported.favorite,
 				lastUsedAt: null,
@@ -595,7 +682,7 @@ export async function runImport(
 				cryptoApi.sealUserData(
 					dataKey,
 					'item-meta',
-					ctx.userId,
+					userId,
 					id,
 					meta(list)
 				);
@@ -743,5 +830,5 @@ export async function runImport(
 			step();
 		}
 	}
-	return { items: savedItems, folders: folderIds.size, warnings };
+	return { items: savedItems, folders: paths.length, warnings };
 }

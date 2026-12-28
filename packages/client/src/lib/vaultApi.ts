@@ -245,6 +245,8 @@ export type ImportItem = {
 	data: string;
 	trashed?: boolean;
 	meta?: string;
+	// The place in the vault, under the item key.
+	orgMeta?: { data: string; itemKeyVersion: number };
 	history?: { data: string; schemaVersion: number; itemKeyVersion: number }[];
 };
 export type Revision = { revision: number };

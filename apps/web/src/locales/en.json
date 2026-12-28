@@ -620,7 +620,7 @@
 			"SSH_KEY_INVALID": "An SSH key could not be read",
 			"FIELD_TRUNCATED": "A field was too long and was shortened",
 			"FIELD_INVALID": "A field was not valid and was left out",
-			"FOLDER_TRUNCATED": "A folder name was too long and was shortened",
+			"FOLDER_TRUNCATED": "A folder name was shortened, or a folder did not fit into the vault (at most 1000 folders and 20 levels) and its items are in the folder above",
 			"ITEM_TOO_LARGE": "An item was too large and was skipped",
 			"ITEM_INVALID": "An item was not valid and was skipped",
 			"TYPE_UNSUPPORTED": "An item type is not supported and was skipped",

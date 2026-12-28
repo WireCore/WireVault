@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { beforeEach, expect, test, vi } from 'vitest';
 import {
 	importExportWithKey,
+	importFile,
 	newExportKey,
 	openExportKey,
 	sealExport,
@@ -20,16 +21,26 @@ vi.mock('@wirevault/client/lib/auditApi', () => ({
 }));
 vi.mock('../i18n', () => ({ i18n: { global: { t: (k: string) => k } } }));
 vi.mock('./authClient', () => ({ authClient: {} }));
+type Folder = { id: string; parentId: string | null; name: string };
 const store = vi.hoisted(() => ({
-	vaults: [{ id: 'v1', name: 'Private', role: 'manage', orgId: null }],
+	vaults: [] as { id: string; folders: Folder[] }[],
 	items: new Map<string, object>(),
-	metas: new Map(),
-	folders: [],
+	metas: new Map<string, object>(),
+	// The personal folders of an account not converted yet.
+	folders: [] as Folder[],
+	places: new Map<string, string>(),
+	placeOf: (id: string): string | null => store.places.get(id) ?? null,
+	changeFolders:
+		vi.fn<
+			(
+				vaultId: string,
+				change: (folders: Folder[]) => Folder[]
+			) => Promise<void>
+		>(),
 	attachments: new Map<string, object[]>(),
 	transferContext: vi.fn(),
 	downloadAttachment: vi.fn(),
 	uploadAttachment: vi.fn(),
-	createFolder: vi.fn(),
 	load: vi.fn(),
 }));
 vi.mock('@wirevault/client/stores/items', () => ({
@@ -69,6 +80,7 @@ vi.mock('@wirevault/client/crypto/cryptoApi', async (original) => {
 		sealExportWithKey,
 		openExportKey,
 		importExportWithKey,
+		importFile,
 	});
 	return {
 		...real,
@@ -80,10 +92,17 @@ vi.mock('@wirevault/client/crypto/cryptoApi', async (original) => {
 	};
 });
 
-import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
+import {
+	cryptoApi,
+	openImportSession,
+} from '@wirevault/client/crypto/cryptoApi';
+import type { ImportItem } from '@wirevault/client/lib/vaultApi';
+import type { ImportOptionsJs, ImportResultJs } from '@wirevault/core-wasm';
+import { pathOf } from '@wirevault/client/lib/tree';
 import {
 	EXPORT_ENTRY,
 	MAX_IMPORT_FILE,
+	buildPayload,
 	exportEncrypted,
 	openArchive,
 	readExportEntry,
@@ -94,6 +113,14 @@ import { readZip } from './zip';
 const PASSWORD = 'Zebra-Quilt-Ocean-Lamp-Rocket-42';
 const content = Uint8Array.from({ length: (1 << 20) + 300 }, (_, i) => i % 7);
 let saved: Blob[];
+let vaultKey: number;
+const vault = (id: string, folders: Folder[] = []) => ({
+	id,
+	name: id,
+	role: 'manage',
+	orgId: null,
+	folders,
+});
 
 beforeEach(async () => {
 	vi.clearAllMocks();
@@ -105,6 +132,14 @@ beforeEach(async () => {
 	URL.createObjectURL = (blob: Blob) => (saved.push(blob), 'blob:x');
 	URL.revokeObjectURL = () => {};
 	vi.stubGlobal('document', { createElement: () => ({ click() {} }) });
+	store.vaults = [vault('v1'), vault('v2')];
+	store.metas = new Map();
+	store.folders = [];
+	store.places = new Map();
+	store.changeFolders.mockImplementation(async (id, change) => {
+		const v = store.vaults.find((v) => v.id === id)!;
+		v.folders = change(structuredClone(v.folders));
+	});
 	store.items = new Map([
 		[
 			'i1',
@@ -143,9 +178,11 @@ beforeEach(async () => {
 		mime: 'application/octet-stream',
 		data: new Blob([content]),
 	});
-	const vaultKey = await cryptoApi.newSymmetricKey();
+	vaultKey = await cryptoApi.newSymmetricKey();
 	store.transferContext.mockReturnValue({
-		vaultKeys: new Map([['v1', { handle: vaultKey, version: 1 }]]),
+		vaultKeys: new Map(
+			['v1', 'v2'].map((id) => [id, { handle: vaultKey, version: 1 }])
+		),
 		itemKeys: new Map(),
 		dataKey: await cryptoApi.newSymmetricKey(),
 		userId: 'u1',
@@ -372,4 +409,347 @@ test('files of a 1pux or kdbx item are uploaded with a clean name and a guessed 
 		{ rowOrIndex: 0, code: 'ATTACHMENT_NOT_IMPORTED', detail: 'quota.bin' },
 	]);
 	expect(progress.at(-1)).toEqual({ phase: 'files', done: 3, total: 3 });
+});
+
+// --- folders --------------------------------------------------------------
+
+const folder = (id: string, parentId: string | null, name: string) => ({
+	id,
+	parentId,
+	name,
+});
+const note = (title: string) => ({
+	type: 'note',
+	templateVersion: 1,
+	title,
+	sections: [],
+});
+/// Items `titles` of vault `vaultId`; `place`: their folder.
+function addItems(vaultId: string, items: Record<string, string | null>) {
+	for (const [title, place] of Object.entries(items)) {
+		const id = `${vaultId}-${title}`;
+		store.items.set(id, {
+			id,
+			vaultId,
+			revision: 1,
+			deletedAt: null,
+			updatedAt: '2026-12-15T00:00:00.000Z',
+			item: note(title),
+		});
+		if (place) store.places.set(id, place);
+	}
+}
+const plain = (title: string, path: string | null) => ({
+	item: note(title),
+	folder: path,
+	tags: [],
+	favorite: false,
+	trashed: false,
+	history: [],
+	createdAt: null,
+});
+const signal = () => new AbortController().signal;
+const fixture = (name: string) =>
+	new Uint8Array(
+		readFileSync(
+			resolve(
+				import.meta.dirname,
+				'../../../../crates/core/tests/fixtures/import',
+				name
+			)
+		)
+	);
+const read = (file: Uint8Array, options: ImportOptionsJs = {}) =>
+	openImportSession().api.importFile(file, options);
+/// The export of `vaultIds`, read again.
+async function exported(...vaultIds: string[]) {
+	await exportEncrypted(PASSWORD, signal(), vaultIds);
+	return read(new Uint8Array(await saved.at(-1)!.arrayBuffer()), {
+		password: PASSWORD,
+	});
+}
+const pathsOf = (folders: Folder[]) =>
+	folders
+		.map((f) =>
+			pathOf(f.id, folders)
+				.map((p) => p.name)
+				.join('/')
+		)
+		.sort();
+/// Title to folder path of the items sent to the server, read from their
+/// sealed org metas; the personal metas must name no folder.
+async function sentPlaces(vaultId: string) {
+	const { folders } = store.vaults.find((v) => v.id === vaultId)!;
+	const { dataKey } = store.transferContext() as { dataKey: number };
+	const places: Record<string, string | null> = {};
+	for (const [target, batch] of server.importItems.mock.calls as [
+		string,
+		ImportItem[],
+	][]) {
+		expect(target).toBe(vaultId);
+		for (const e of batch) {
+			const key = await cryptoApi.openItemKey(
+				vaultKey,
+				e.itemKey,
+				vaultId,
+				1
+			);
+			const { title } = await cryptoApi.openItem(key, e.data, e.id, 1, 1);
+			expect(
+				await cryptoApi.openUserData(
+					dataKey,
+					'item-meta',
+					'u1',
+					e.id,
+					e.meta!
+				)
+			).toMatchObject({ folderId: null });
+			if (!e.orgMeta) {
+				places[title] = null;
+				continue;
+			}
+			expect(e.orgMeta.itemKeyVersion).toBe(e.itemKeyVersion);
+			const { folderId, collections } = (await cryptoApi.openItemOrgMeta(
+				key,
+				e.orgMeta.data,
+				e.id,
+				1
+			)) as { folderId: string; collections: string[] };
+			expect(collections).toEqual([]);
+			places[title] = pathOf(folderId, folders)
+				.map((p) => p.name)
+				.join('/');
+		}
+	}
+	return places;
+}
+const run = (result: ImportResultJs, target = 'v2') =>
+	runImport(result, signal(), () => {}, target);
+
+test('three levels of folders export and import to the same paths, in one change before the items', async () => {
+	store.items = new Map();
+	store.vaults[0].folders = [
+		folder('c', 'b', 'LAN'),
+		folder('b', 'a', 'Netz'),
+		folder('a', null, 'Work'),
+		folder('d', null, 'Empty'),
+	];
+	addItems('v1', { top: null, one: 'a', three: 'c' });
+	const result = await exported('v1');
+	const paths = ['Empty', 'Work', 'Work/Netz', 'Work/Netz/LAN'];
+	expect(result.folders.toSorted()).toEqual(paths);
+
+	server.importItems.mockImplementation(async () => {
+		expect(store.changeFolders).toHaveBeenCalledOnce();
+		return { imported: 3 };
+	});
+	await run(result);
+	expect(server.importItems).toHaveBeenCalledOnce();
+	expect(pathsOf(store.vaults[1].folders)).toEqual(paths);
+	expect(await sentPlaces('v2')).toEqual({
+		top: null,
+		one: 'Work',
+		three: 'Work/Netz/LAN',
+	});
+
+	// Again: the same paths are the same folders.
+	const before = structuredClone(store.vaults[1].folders);
+	server.importItems.mockResolvedValue({ imported: 3 });
+	await run(result);
+	expect(store.vaults[1].folders).toEqual(before);
+});
+
+test('two vaults with the same folder id do not mix, and the file has new ids', async () => {
+	store.items = new Map();
+	store.vaults[0].folders = [folder('same', null, 'Private')];
+	store.vaults[1].folders = [
+		folder('same', 'up', 'Shared'),
+		folder('up', null, 'Team'),
+	];
+	addItems('v1', { mine: 'same' });
+	addItems('v2', { ours: 'same' });
+	const payload = await buildPayload(
+		{ history: false, trashed: true, vaultIds: ['v1', 'v2'] },
+		signal()
+	);
+	const ids = payload.folders.map((f) => f.id);
+	expect(new Set(ids).size).toBe(3);
+	expect(ids).not.toContain('same');
+	const pathOfItem = Object.fromEntries(
+		payload.items.map((i) => [
+			i.item.title,
+			pathOf(i.folderId!, payload.folders)
+				.map((p) => p.name)
+				.join('/'),
+		])
+	);
+	expect(pathOfItem).toEqual({ mine: 'Private', ours: 'Team/Shared' });
+
+	// Only the folders of the chosen vault.
+	expect((await exported('v1')).folders).toEqual(['Private']);
+});
+
+test('old personal folders stay in the file for items without a new place', async () => {
+	store.items = new Map();
+	store.vaults[0].folders = [folder('n', null, 'New')];
+	store.folders = [
+		folder('p', null, 'Old'),
+		folder('q', 'p', 'Deep'),
+		folder('r', null, 'Unused'),
+	];
+	addItems('v1', { placed: 'n', waiting: null, lost: null });
+	store.metas = new Map([
+		['v1-placed', { folderId: 'p', tags: [], favorite: false }],
+		['v1-waiting', { folderId: 'q', tags: ['t'], favorite: true }],
+		['v1-lost', { folderId: 'gone', tags: [], favorite: false }],
+	]);
+	const result = await exported('v1');
+	expect(result.folders.toSorted()).toEqual(['New', 'Old', 'Old/Deep']);
+	expect(
+		Object.fromEntries(result.items.map((i) => [i.item.title, i.folder]))
+	).toEqual({ placed: 'New', waiting: 'Old/Deep', lost: null });
+});
+
+test('a tree with a circle, a missing parent or far too many levels still makes a file that opens', async () => {
+	store.items = new Map();
+	store.vaults[0].folders = [
+		folder('x', 'y', 'X'),
+		folder('y', 'x', 'Y'),
+		folder('o', 'gone', 'Orphan'),
+		...Array.from({ length: 130 }, (_, i) =>
+			folder(`d${i}`, i ? `d${i - 1}` : null, `d${i}`)
+		),
+	];
+	addItems('v1', { circle: 'y', orphan: 'o', deep: 'd129' });
+	const result = await exported('v1');
+	const byTitle = Object.fromEntries(
+		result.items.map((i) => [i.item.title, i.folder])
+	);
+	expect(byTitle.circle).toBe('X/Y');
+	expect(byTitle.orphan).toBe('Orphan');
+	expect(byTitle.deep).toMatch(/^d0\/d1\/.*\/d99$/);
+});
+
+test('folders over 1000 or deeper than 20 fall back to the one above, with a warning and every item', async () => {
+	store.vaults[1].folders = Array.from({ length: 978 }, (_, i) =>
+		folder(`f${i}`, null, `f${i}`)
+	);
+	const deep = Array.from({ length: 22 }, (_, i) => `l${i + 1}`);
+	const outcome = await run({
+		folders: [deep.join('/'), 'a/b', 'a/c/d', 'e', 'f7/x', 'f8'],
+		items: [
+			plain('deep', deep.join('/')),
+			plain('fits', 'a/b'),
+			plain('over', 'a/c/d'),
+			plain('top', 'e'),
+			plain('below', 'f7/x'),
+			plain('there', 'f8'),
+		],
+		warnings: [],
+	});
+	expect(outcome.items).toBe(6);
+	expect(store.vaults[1].folders).toHaveLength(1000);
+	expect(await sentPlaces('v2')).toEqual({
+		deep: deep.slice(0, 20).join('/'),
+		fits: 'a/b',
+		over: 'a',
+		top: null,
+		below: 'f7',
+		there: 'f8',
+	});
+	expect(outcome.warnings).toEqual(
+		[
+			[1, deep.join('/')],
+			[3, 'a/c/d'],
+			[4, 'e'],
+			[5, 'f7/x'],
+		].map(([rowOrIndex, detail]) => ({
+			rowOrIndex,
+			code: 'FOLDER_TRUNCATED',
+			detail,
+		}))
+	);
+});
+
+test('a folder name is cut at 200 characters, never inside one', async () => {
+	const long = '😀'.repeat(201);
+	const outcome = await run({
+		folders: [],
+		items: [plain('one', long)],
+		warnings: [],
+	});
+	expect(store.vaults[1].folders.map((f) => f.name)).toEqual([
+		'😀'.repeat(200),
+	]);
+	expect(outcome.warnings.map((w) => w.code)).toEqual(['FOLDER_TRUNCATED']);
+});
+
+test('the change runs again on a tree changed elsewhere and matches names exactly in the same parent', async () => {
+	const theirs = [
+		folder('w', null, 'Work'),
+		folder('l', 'gone', 'Lost'),
+		folder('n', 'w', 'net'),
+	];
+	store.changeFolders.mockImplementation(async (_id, change) => {
+		change([]);
+		store.vaults[1].folders = change(theirs);
+	});
+	await run({
+		folders: ['Work/Net', 'Lost'],
+		items: [plain('one', 'Work/Net'), plain('two', 'Lost')],
+		warnings: [],
+	});
+	const { folders } = store.vaults[1];
+	expect(folders.slice(0, 3)).toEqual(theirs);
+	expect(folders.slice(3)).toEqual([
+		{ id: expect.any(String) as string, parentId: 'w', name: 'Net' },
+	]);
+	expect(await sentPlaces('v2')).toEqual({ one: 'Work/Net', two: 'Lost' });
+});
+
+test('a tree that cannot be written stops the import before any item; no folders, no write', async () => {
+	store.changeFolders.mockRejectedValue(new Error('FOLDERS_UNREADABLE'));
+	const file = { folders: ['A'], items: [plain('one', 'A')], warnings: [] };
+	await expect(run(file)).rejects.toThrow('FOLDERS_UNREADABLE');
+	expect(server.importItems).not.toHaveBeenCalled();
+
+	store.changeFolders.mockClear();
+	await run({ folders: [], items: [plain('one', null)], warnings: [] });
+	expect(store.changeFolders).not.toHaveBeenCalled();
+	expect(server.importItems).toHaveBeenCalledOnce();
+});
+
+test('the items are sealed under the vault key as it is after the folder change', async () => {
+	const context = store.transferContext() as object;
+	store.changeFolders.mockImplementation(async (_id, change) => {
+		store.vaults[1].folders = change([]);
+		// The key was rotated elsewhere: the store loaded the new one.
+		store.transferContext.mockReturnValue({
+			...context,
+			vaultKeys: new Map([['v2', { handle: vaultKey, version: 2 }]]),
+		});
+	});
+	await run({ folders: [], items: [plain('one', 'A')], warnings: [] });
+	const [[, [sent]]] = server.importItems.mock.calls as [
+		[string, ImportItem[]],
+	];
+	expect(sent.vaultKeyVersion).toBe(2);
+});
+
+test.each([
+	['bitwarden.json', {}, 'Work'],
+	['onepux.1pux', {}, 'Personal'],
+	['kdbx4-aes-argon2d.kdbx', { password: 'correct horse' }, 'Work'],
+])('%s: its folders land in the target vault', async (name, options, some) => {
+	const result = await read(fixture(name), options);
+	expect(result.folders).toContain(some);
+	await run(result);
+	expect(store.changeFolders.mock.calls.map((c) => c[0])).toEqual(['v2']);
+	expect(store.vaults[0].folders).toEqual([]);
+	const paths = pathsOf(store.vaults[1].folders);
+	for (const path of result.folders) expect(paths).toContain(path);
+	const places = await sentPlaces('v2');
+	expect(Object.values(places)).toContain(some);
+	for (const i of result.items.filter((i) => i.item.title))
+		expect(Object.keys(places)).toContain(i.item.title);
 });

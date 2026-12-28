@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { text as streamText } from 'node:stream/consumers';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
+import { pathOf, type Node } from '@wirevault/client/lib/tree';
+import { uuidv7 } from '@wirevault/client/lib/uuid';
 import { assertE2eDatabase, dumpAllRows } from './database';
 import {
 	ADMIN,
@@ -82,6 +84,67 @@ async function toTransfer(page: Page) {
 	await expect(page.getByTestId('export-panel')).toBeVisible();
 }
 
+type Items = {
+	vaults: { id: string; orgId: string | null; folders: Node[] }[];
+	items: Map<string, { item: { title: string } }>;
+	placeOf(id: string): string | null;
+	placeItem(id: string, folderId: string): Promise<void>;
+	changeFolders(
+		id: string,
+		change: (folders: Node[]) => Node[]
+	): Promise<void>;
+};
+// The page has no controls for the folders of a vault: they are made and read
+// in the store of the unlocked app.
+const itemsStore = (page: Page) =>
+	page.evaluateHandle(() => {
+		const host = document.querySelector('#app') as unknown as {
+			__vue_app__: {
+				config: {
+					globalProperties: { $pinia: { _s: Map<string, Items> } };
+				};
+			};
+		};
+		return host.__vue_app__.config.globalProperties.$pinia._s.get('items')!;
+	});
+
+/// Puts the item `itemId` of the private vault into a new folder there.
+async function placeInNewFolder(page: Page, itemId: string, name: string) {
+	const store = await itemsStore(page);
+	await store.evaluate(
+		async (items, { itemId, folder }) => {
+			const { id } = items.vaults.find((v) => !v.orgId)!;
+			await items.changeFolders(id, (list) => [...list, folder]);
+			await items.placeItem(itemId, folder.id);
+		},
+		{ itemId, folder: { id: uuidv7(), parentId: null, name } }
+	);
+}
+
+/// The folder paths of the private vault, and those of the items `title`.
+async function foldersOf(page: Page, title: string) {
+	const store = await itemsStore(page);
+	const { folders, places } = await store.evaluate((items, title) => {
+		const list = items.vaults.find((v) => !v.orgId)!.folders;
+		return {
+			// A plain copy: the state is reactive.
+			folders: JSON.parse(JSON.stringify(list)) as Node[],
+			places: [...items.items]
+				.filter(([, i]) => i.item.title === title)
+				.map(([id]) => items.placeOf(id)),
+		};
+	}, title);
+	const path = (id: string | null) =>
+		id &&
+		pathOf(id, folders)
+			.map((f) => f.name)
+			.join('/');
+	return {
+		paths: folders.map((f) => path(f.id)),
+		places: places.map(path),
+	};
+}
+
 // Clicks `trigger` and returns the downloaded file's text.
 async function downloaded(page: Page, trigger: () => Promise<void>) {
 	const [file] = await Promise.all([
@@ -111,11 +174,6 @@ test('encrypted export holds items, trash, history, folder, tag and favorite', a
 	await setMasterPassword(admin, MASTER_PASSWORD);
 	await readCodesAndContinue(admin);
 
-	await admin.getByTestId('folder-new').click();
-	await admin.getByTestId('folder-name').fill(FOLDER);
-	await admin.getByTestId('folder-submit').click();
-	await expect(admin.getByRole('treeitem', { name: FOLDER })).toBeVisible();
-
 	await newItem(admin, 'login', TITLE);
 	await admin.getByTestId('value-username').fill(USER_1);
 	await admin.getByTestId('value-password').fill(PASSWORD);
@@ -127,7 +185,7 @@ test('encrypted export holds items, trash, history, folder, tag and favorite', a
 	await admin.getByTestId('history').click();
 	await expect(admin.getByTestId('history-version')).toHaveCount(1);
 	await admin.keyboard.press('Escape');
-	await admin.getByTestId('item-folder').selectOption({ label: FOLDER });
+	await placeInNewFolder(admin, admin.url().split('/').pop()!, FOLDER);
 	await admin.getByTestId('item-favorite').click();
 	await admin.getByPlaceholder('Add a tag').fill(TAG);
 	await admin.getByPlaceholder('Add a tag').press('Enter');
@@ -218,10 +276,10 @@ test('import the encrypted export into a fresh account: everything is the same',
 	await expect(guest.getByTestId('history-version')).toHaveCount(1);
 	await guest.keyboard.press('Escape');
 
-	await expect(guest.getByRole('treeitem', { name: FOLDER })).toBeVisible();
-	await guest.getByRole('treeitem', { name: FOLDER }).click();
-	await expect(row(guest, TITLE)).toBeVisible();
-	await link(guest, 'All items').click();
+	expect(await foldersOf(guest, TITLE)).toEqual({
+		paths: [FOLDER],
+		places: [FOLDER],
+	});
 	await guest.getByRole('button', { name: 'Tags', exact: true }).click();
 	await link(guest, TAG).click();
 	await expect(row(guest, TITLE)).toBeVisible();
@@ -265,7 +323,11 @@ test('import a Bitwarden JSON, the protected one with a wrong and the right pass
 		await expect(
 			list(guest).getByRole('link', { name: title })
 		).toBeVisible();
-	await expect(guest.getByRole('treeitem', { name: 'Work' })).toBeVisible();
+	const { paths, places } = await foldersOf(guest, 'Mail');
+	expect(paths).toContain('Work');
+	expect(places).toContain('Work');
+	// Three files name it, the vault has it once.
+	expect(new Set(paths).size).toBe(paths.length);
 });
 
 // The three KDBX fixtures hold the same entries; only the way in differs.
@@ -280,10 +342,9 @@ test('import a 1Password 1PUX: items, folders, files and the report', async () =
 	await expect(report).toContainText('A passkey was not imported');
 	await shot(guest, 'import-1pux-report');
 	await link(guest, 'All items').click();
-	await expect(
-		guest.getByRole('treeitem', { name: 'Personal' })
-	).toBeVisible();
-	await expect(guest.getByRole('treeitem', { name: 'Work' })).toBeVisible();
+	const { paths, places } = await foldersOf(guest, 'Passport scan');
+	expect(paths).toEqual(expect.arrayContaining(['Personal', 'Work']));
+	expect(paths).toContain(places[0]);
 	await row(guest, 'Passport scan').click();
 	await expect(guest.getByTestId('attachment-name')).toHaveText(['scan.txt']);
 });
@@ -308,7 +369,11 @@ test('import a KeePass KDBX 4 with a password: items, folders, an attachment and
 		'A passkey was not imported'
 	);
 	await link(guest, 'All items').click();
-	await expect(guest.getByRole('treeitem', { name: 'Work' })).toBeVisible();
+	const { paths, places } = await foldersOf(guest, 'GitLab');
+	expect(paths).toContain('Work');
+	// One from this file, one from the 1PUX, both in a folder.
+	expect(places).toHaveLength(2);
+	expect(places).not.toContain(null);
 	// The 1PUX has a GitLab login, too: its file is report.txt.
 	await expect(row(guest, 'GitLab')).toHaveCount(2);
 	const names: string[] = [];
