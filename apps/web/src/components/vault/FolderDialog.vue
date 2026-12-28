@@ -9,20 +9,23 @@
 		Input,
 		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
-	import { pathOptions } from '@wirevault/client/lib/tree';
-	import { useItemsStore, type Folder } from '@wirevault/client/stores/items';
+	import { pathOf, pathOptions, type Node } from '@wirevault/client/lib/tree';
+	import { uuidv7 } from '@wirevault/client/lib/uuid';
+	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useErrorText } from '@wirevault/ui/errorText';
+	import { useNavStore } from '../layout/nav';
 
 	const props = defineProps<{
 		mode: 'new' | 'rename' | 'move';
-		// The folder to rename or move.
-		folder?: Folder;
-		folders: Folder[];
+		vaultId: string;
+		// The open folder: to rename or move, or where a new one goes.
+		folder?: Node;
 	}>();
 	const open = defineModel<boolean>('open', { required: true });
 	const { t } = useI18n();
 	const errorText = useErrorText();
 	const items = useItemsStore();
+	const nav = useNavStore();
 
 	const name = ref('');
 	const parent = ref('');
@@ -30,8 +33,14 @@
 	const busy = ref(false);
 
 	// A folder never goes into itself or its own subfolders.
+	const folders = computed(
+		() => items.vaults.find((v) => v.id === props.vaultId)?.folders ?? []
+	);
 	const parents = computed(() =>
-		pathOptions(props.folders, props.folder?.id)
+		pathOptions(
+			folders.value,
+			props.mode === 'move' ? props.folder?.id : undefined
+		)
 	);
 	const title = computed(() => t(`organize.${props.mode}Folder`));
 
@@ -40,25 +49,45 @@
 		error.value = '';
 		name.value = props.mode === 'rename' ? (props.folder?.name ?? '') : '';
 		parent.value =
-			props.mode === 'move' ? (props.folder?.parentId ?? '') : '';
+			(props.mode === 'new'
+				? props.folder?.id
+				: props.folder?.parentId) ?? '';
 	});
+
+	// The codes of a tree the core refuses; their usual text is an entry's.
+	const REFUSED: Record<string, string> = {
+		ITEM_TOO_LARGE: 'organize.foldersTooLarge',
+		ITEM_INVALID: 'organize.foldersInvalid',
+	};
 
 	async function submit() {
 		busy.value = true;
 		error.value = '';
 		try {
-			const id = props.folder?.id ?? '';
-			if (props.mode === 'new')
-				await items.createFolder(
-					name.value.trim(),
-					parent.value || null
-				);
-			else if (props.mode === 'rename')
-				await items.renameFolder(id, name.value.trim());
-			else await items.moveFolder(id, parent.value || null);
+			const id = props.mode === 'new' ? uuidv7() : props.folder!.id;
+			const parentId = parent.value || null;
+			const change =
+				props.mode === 'rename'
+					? { name: name.value.trim() }
+					: { parentId };
+			await items.changeFolders(props.vaultId, (list) => {
+				if (props.mode === 'new')
+					return [...list, { id, parentId, name: name.value.trim() }];
+				// Deleted elsewhere meanwhile: nothing to change any more.
+				if (!list.some((f) => f.id === id))
+					throw new Error('ITEM_NOT_FOUND');
+				return list.map((f) => (f.id === id ? { ...f, ...change } : f));
+			});
+			// Shown in the sidebar, wherever it lies now.
+			nav.reveal('vaults', [props.vaultId]);
+			nav.reveal(
+				props.vaultId,
+				pathOf(parent.value, folders.value).map((f) => f.id)
+			);
 			open.value = false;
 		} catch (e) {
-			error.value = errorText(e);
+			const refused = REFUSED[(e as Error).message];
+			error.value = refused ? t(refused) : errorText(e);
 		} finally {
 			busy.value = false;
 		}
@@ -73,7 +102,12 @@
 					<span class="text-sm font-medium">{{
 						t('organize.folderName')
 					}}</span>
-					<Input v-model="name" data-testid="folder-name" required />
+					<Input
+						v-model="name"
+						data-testid="folder-name"
+						maxlength="200"
+						required
+					/>
 				</label>
 				<label v-if="mode !== 'rename'" class="flex flex-col gap-1">
 					<span class="text-sm font-medium">{{

@@ -33,6 +33,7 @@ import VaultView from '../../views/VaultView.vue';
 import { useItemsStore } from '@wirevault/client/stores/items';
 import { useSessionStore } from '@wirevault/client/stores/session';
 import { useVaultStore } from '@wirevault/client/stores/vault';
+import { useNavStore } from '../layout/nav';
 import { DRAG_TYPE } from './selection';
 
 const item = (title: string): ItemJs => ({
@@ -51,7 +52,7 @@ const vault = (id: string, name: string, role = 'manage') => ({
 	keyStale: false,
 	exposedAt: null,
 	rotating: null,
-	folders: [],
+	folders: [] as { id: string; parentId: string | null; name: string }[],
 	foldersUnreadable: false,
 });
 function put(id: string, title: string, vaultId = 'v1') {
@@ -135,6 +136,7 @@ beforeEach(() => {
 		vault('v3', 'Read only', 'read'),
 	];
 	useVaultStore().status = 'unlocked';
+	ui.confirm.mockReset();
 	// Sorted by name: A, B, C, D.
 	put('a', 'A');
 	put('b', 'B');
@@ -206,7 +208,6 @@ test('keyboard: Space toggles, Shift+arrows extend, Ctrl+A selects all, Escape c
 
 test('bulk actions go item by item, skip what they do not fit and report failures', async () => {
 	const items = useItemsStore();
-	items.folders.push({ id: 'f1', parentId: null, name: 'Work', revision: 1 });
 	const setMeta = vi.spyOn(items, 'setMeta').mockResolvedValue(undefined);
 	const move = vi
 		.spyOn(items, 'moveToVault')
@@ -223,12 +224,6 @@ test('bulk actions go item by item, skip what they do not fit and report failure
 	await mountVault();
 	await press(link('A'), 'a', { ctrlKey: true });
 
-	await choose('[data-testid=bulk-folder]', 'f1');
-	expect(setMeta.mock.calls).toEqual(
-		['a', 'b', 'c', 'd'].map((id) => [id, { folderId: 'f1' }])
-	);
-	await choose('[data-testid=bulk-folder]', '-');
-	expect(setMeta).toHaveBeenLastCalledWith('d', { folderId: null });
 	q('[data-testid=bulk-favorite]')!.click();
 	await flushPromises();
 	expect(setMeta).toHaveBeenLastCalledWith('d', { favorite: true });
@@ -257,10 +252,26 @@ test('bulk actions go item by item, skip what they do not fit and report failure
 
 test('dragging an entry onto a vault or folder of the sidebar moves it, with the rest of the selection if it is picked', async () => {
 	const items = useItemsStore();
-	items.folders.push({ id: 'f1', parentId: null, name: 'Work', revision: 1 });
+	const [, work] = items.vaults;
+	items.vaults[0].folders = [{ id: 'f1', parentId: null, name: 'Mine' }];
+	work.folders = [{ id: 'f2', parentId: null, name: 'Theirs' }];
 	const move = vi.spyOn(items, 'moveToVault').mockResolvedValue(undefined);
-	const setMeta = vi.spyOn(items, 'setMeta').mockResolvedValue(undefined);
+	const place = vi.spyOn(items, 'placeItem').mockResolvedValue(undefined);
+	const collect = vi
+		.spyOn(items, 'setCollection')
+		.mockResolvedValue(undefined);
+	items.dataVaults = [vault('d1', '')];
+	items.records.set('c1', {
+		id: 'c1',
+		vaultId: 'd1',
+		revision: 1,
+		deletedAt: null,
+		record: { kind: 'collection', name: 'Clients' },
+	});
 	await mountVault();
+	q('[data-testid=vault-open-v1]')!.click();
+	q('[data-testid=vault-open-v2]')!.click();
+	await flushPromises();
 	const data = new Map<string, string>();
 	const transfer = {
 		setData: (t: string, v: string) => data.set(t, v),
@@ -290,11 +301,94 @@ test('dragging an entry onto a vault or folder of the sidebar moves it, with the
 
 	await clickWith(link('B'), { ctrlKey: true });
 	await clickWith(link('C'), { ctrlKey: true });
-	await drag(link('C'), q('[data-testid=folder-drop-f1]')!);
-	expect(setMeta.mock.calls).toEqual([
-		['b', { folderId: 'f1' }],
-		['c', { folderId: 'f1' }],
+	await drag(link('C'), q('[data-testid=folder-f1]')!);
+	expect(place.mock.calls).toEqual([
+		['b', 'f1'],
+		['c', 'f1'],
 	]);
+
+	// Into a folder of another vault: one move with vault and folder.
+	move.mockClear();
+	await drag(link('B'), q('[data-testid=folder-f2]')!);
+	expect(move.mock.calls).toEqual([
+		['b', 'v2', 'f2'],
+		['c', 'v2', 'f2'],
+	]);
+	await drag(link('B'), q('[data-testid=collection-c1]')!);
+	expect(collect.mock.calls).toEqual([
+		['b', 'c1', true],
+		['c', 'c1', true],
+	]);
+});
+
+test('"move to folder" is there only while all picked entries lie in one writable vault, with its folders', async () => {
+	const items = useItemsStore();
+	items.vaults[0].folders = [
+		{ id: 'f1', parentId: null, name: 'Net' },
+		{ id: 'f2', parentId: 'f1', name: 'LAN' },
+	];
+	items.vaults[1].folders = [{ id: 'f3', parentId: null, name: 'Other' }];
+	items.vaults[2].folders = [{ id: 'f4', parentId: null, name: 'Locked' }];
+	put('e', 'E', 'v2');
+	const place = vi.spyOn(items, 'placeItem').mockResolvedValue(undefined);
+	await mountVault();
+	await clickWith(link('A'), { ctrlKey: true });
+	await clickWith(link('B'), { ctrlKey: true });
+	expect(
+		[
+			...document.body.querySelectorAll(
+				'[data-testid=bulk-folder] option'
+			),
+		].map((o) => o.textContent.trim())
+	).toEqual([en.bulk.folder, en.organize.noFolder, 'Net', 'Net / LAN']);
+	await choose('[data-testid=bulk-folder]', 'f2');
+	await choose('[data-testid=bulk-folder]', '-');
+	expect(place.mock.calls).toEqual([
+		['a', 'f2'],
+		['b', 'f2'],
+		['a', null],
+		['b', null],
+	]);
+
+	await clickWith(link('E'), { ctrlKey: true });
+	expect(q('[data-testid=bulk-folder]')).toBeNull();
+	// Read only: no folder to move to either.
+	for (const title of ['A', 'B', 'E'])
+		await clickWith(link(title), { ctrlKey: true });
+	await clickWith(link('D'), { ctrlKey: true });
+	expect(q('[data-testid=bulk-folder]')).toBeNull();
+});
+
+test('a drop into a folder of another org asks as a move does; an entry that moved without its place says so', async () => {
+	const items = useItemsStore();
+	items.vaults.push({
+		...vault('o1', 'Org A'),
+		orgId: 'org1',
+	});
+	items.vaults[0].folders = [{ id: 'f1', parentId: null, name: 'Net' }];
+	put('e', 'E', 'o1');
+	vaultApi.listItemGrants.mockResolvedValue([{ id: 'g1' }]);
+	const move = vi
+		.spyOn(items, 'moveToVault')
+		.mockRejectedValue(new Error('MOVE_PLACE_FAILED'));
+	await mountVault();
+	const drop = async () => {
+		useNavStore().request({
+			kind: 'drop',
+			target: { kind: 'folder', vaultId: 'v1', id: 'f1' },
+			ids: ['e'],
+		});
+		await flushPromises();
+	};
+	ui.confirm.mockResolvedValueOnce(false);
+	await drop();
+	expect(move).not.toHaveBeenCalled();
+	ui.confirm.mockResolvedValueOnce(true);
+	await drop();
+	expect(move.mock.calls).toEqual([['e', 'v1', 'f1']]);
+	expect(q('[data-testid=bulk-result]')!.textContent).toContain(
+		en.errors.MOVE_PLACE_FAILED
+	);
 });
 
 test('a move into another org or the private area asks first, naming the shares and collection assignments that go', async () => {

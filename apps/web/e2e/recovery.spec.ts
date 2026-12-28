@@ -44,6 +44,10 @@ import {
 	unlock,
 	watchCsp,
 	openShare,
+	newFolder,
+	privateVault,
+	treeNode,
+	openFolders,
 } from './helpers';
 
 // Three accounts, one organisation with account recovery: A (owner), B (a
@@ -343,14 +347,12 @@ test('A turns recovery on; B sees the notice and its recovery wrap is in the dat
 
 test('B with a private item in a folder forgets the master password and asks the org; the mails reach B, A and C', async () => {
 	await begin(b);
-	await b.getByTestId('folder-new').click();
-	await b.getByTestId('folder-name').fill(FOLDER);
-	await b.getByTestId('folder-submit').click();
-	await expect(b.getByRole('treeitem', { name: FOLDER })).toBeVisible();
+	await privateVault(b).click();
+	await newFolder(b, FOLDER);
 	await newItem(b, 'login', PRIVATE_ITEM);
 	await save(b);
 	await b.getByTestId('item-folder').selectOption({ label: FOLDER });
-	await b.getByRole('treeitem', { name: FOLDER }).click();
+	await treeNode(b, FOLDER).click();
 	await expect(row(b, PRIVATE_ITEM)).toBeVisible();
 
 	// A fresh sign-in: the twin server cannot ask again (with mail it signs in
@@ -448,7 +450,8 @@ test('B restores with an old recovery code: the private vault, its item and the 
 
 	// Also after a new unlock, in its folder.
 	await begin(b, NEW_MASTER_PASSWORD);
-	await b.getByRole('treeitem', { name: FOLDER }).click();
+	await openFolders(b);
+	await treeNode(b, FOLDER).click();
 	await expect(row(b, PRIVATE_ITEM)).toBeVisible();
 	await expect(b.getByTestId('locked-vaults')).toHaveCount(0);
 	const id = await userId(GUEST);

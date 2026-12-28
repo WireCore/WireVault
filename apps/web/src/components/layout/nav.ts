@@ -9,16 +9,18 @@ import type { Filter } from '../vault/model';
 /// What the sidebar and the header ask the vault page to do (its dialogs live there).
 export type NavAction =
 	| { kind: 'newItem' }
-	| { kind: 'folder'; action: 'new' | 'rename' | 'move' | 'delete' }
+	| { kind: 'folder'; action: 'new'; vaultId: string }
 	| { kind: 'createVault'; orgId: string }
 	| {
 			kind: 'collection';
-			action: 'new' | 'rename' | 'delete';
+			action: 'new';
 			scope: DataScope;
 	  }
 	| {
 			kind: 'drop';
-			target: { kind: 'folder' | 'vault'; id: string };
+			target:
+				| { kind: 'folder'; vaultId: string; id: string }
+				| { kind: 'vault' | 'collection'; id: string };
 			ids: string[];
 	  };
 
@@ -34,6 +36,13 @@ export const useNavStore = defineStore('nav', () => {
 	const filter = ref<Filter>({ kind: 'all' });
 	const action = ref<NavAction | null>(null);
 	let actionAt = 0;
+	// The open nodes of the sidebar's trees, for this session: `vaults` holds
+	// the vaults that show their folders, a vault's id its open folders, a
+	// collection group's id its open collections.
+	const open = ref<Record<string, string[]>>({});
+	function reveal(tree: string, ids: string[]) {
+		open.value[tree] = [...new Set([...(open.value[tree] ?? []), ...ids])];
+	}
 
 	function request(next: NavAction) {
 		action.value = next;
@@ -59,9 +68,10 @@ export const useNavStore = defineStore('nav', () => {
 		() => {
 			action.value = null;
 			filter.value = { kind: 'all' };
+			open.value = {};
 		}
 	);
-	return { filter, action, request, take };
+	return { filter, action, open, request, reveal, take };
 });
 
 /// Runs an action of the frame. The dialogs live on the vault page: it is

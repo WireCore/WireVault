@@ -158,7 +158,7 @@
 				o.item.title !== p.keeper.item.title && 'title',
 				items.attachments.get(o.id)?.length && 'attachments',
 				meta?.tags.length && 'tags',
-				meta?.folderId && 'folder',
+				items.placeOf(o.id) && 'folder',
 				meta?.favorite && 'favorite',
 				(meta?.collections.length ||
 					items.orgMetas.get(o.id)?.collections.length) &&

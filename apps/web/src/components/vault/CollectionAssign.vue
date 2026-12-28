@@ -43,24 +43,24 @@
 			<template v-if="group.writable">
 				<Button
 					v-for="c in group.entries"
-					:key="c.id"
+					:key="c.value"
 					size="sm"
 					variant="secondary"
-					:data-testid="`assign-${c.id}`"
-					:aria-pressed="group.assigned.includes(c.id)"
-					@click="toggle(c.id, !group.assigned.includes(c.id))"
-					>{{ c.def.name }}</Button
+					:data-testid="`assign-${c.value}`"
+					:aria-pressed="group.assigned.includes(c.value)"
+					@click="toggle(c.value, !group.assigned.includes(c.value))"
+					>{{ c.label }}</Button
 				>
 			</template>
 			<template v-else>
 				<span
 					v-for="c in group.entries.filter((e) =>
-						group.assigned.includes(e.id)
+						group.assigned.includes(e.value)
 					)"
-					:key="c.id"
+					:key="c.value"
 					class="text-sm"
-					:data-testid="`assigned-${c.id}`"
-					>{{ c.def.name }}</span
+					:data-testid="`assigned-${c.value}`"
+					>{{ c.label }}</span
 				>
 			</template>
 		</div>

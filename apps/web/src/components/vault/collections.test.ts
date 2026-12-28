@@ -150,6 +150,19 @@ const more = async (label: string) => {
 		.click();
 	await flushPromises();
 };
+/// The entries of the list's "more" menu; `label` picks one.
+const menu = async (label?: string) => {
+	if (!q('[data-testid=list-more]')) return [];
+	await click('[data-testid=list-more]');
+	const entries = [
+		...document.body.querySelectorAll<HTMLElement>('[role=menuitem]'),
+	];
+	const labels = entries.map((e) => e.textContent.trim());
+	if (label) entries[labels.indexOf(label)].click();
+	else q('[data-testid=list-more]')!.click();
+	await flushPromises();
+	return labels;
+};
 const titles = () =>
 	[...document.body.querySelectorAll('[data-testid=item-title]')].map((e) =>
 		e.textContent.trim()
@@ -209,7 +222,9 @@ test('personal collection groups items across vaults', async () => {
 		'Printers'
 	);
 	await click('[data-testid=collection-c1]');
-	expect(q('[data-testid=collection-c1]')!.ariaPressed).toBe('true');
+	expect(
+		q('[role=treeitem][data-value=c1]')!.getAttribute('aria-selected')
+	).toBe('true');
 	expect(titles()).toEqual(['Mail', 'Router']);
 
 	// Assigning on the item: the own meta of any item.
@@ -259,11 +274,7 @@ test('org collection assignment needs write', async () => {
 
 test('a reader gets no "assign" entry for collections they cannot show or change', async () => {
 	const unassigned = put('Core', 'v4');
-	const data = useDataStore();
-	const all = data.collections.bind(data);
-	vi.spyOn(data, 'collections').mockImplementation((scope) =>
-		scope.kind === 'user' ? [] : all(scope)
-	);
+	useItemsStore().records.delete('c1');
 	await mountVault(`/items/${unassigned}`);
 	expect(q('[data-testid=item-more]')).toBeNull();
 });
@@ -278,8 +289,8 @@ test('org collections are created, renamed and deleted by owners and admins only
 	expect(q('[data-testid=collection-new-o1]')).toBeNull();
 	expect(q('[data-testid=collection-new-o2]')).not.toBeNull();
 	await click('[data-testid=collection-oc1]');
-	expect(q('[data-testid=collection-rename]')).toBeNull();
-	expect(q('[data-testid=collection-delete]')).toBeNull();
+	const labels = [en.collections.newSub, en.organize.rename];
+	for (const label of labels) expect(await menu()).not.toContain(label);
 
 	await click('[data-testid=collection-new-user]');
 	const name = q<HTMLInputElement>('[data-testid=collection-name]')!;
@@ -298,7 +309,7 @@ test('org collections are created, renamed and deleted by owners and admins only
 	const nested = useItemsStore().records.get('oc2')!;
 	nested.record = { ...nested.record, parentId: 'oc9' };
 	await click('[data-testid=collection-oc2]');
-	await click('[data-testid=collection-rename]');
+	await menu(en.organize.rename);
 	expect(q<HTMLInputElement>('[data-testid=collection-name]')!.value).toBe(
 		'Printers'
 	);
@@ -310,11 +321,64 @@ test('org collections are created, renamed and deleted by owners and admins only
 		'oc9'
 	);
 
-	await click('[data-testid=collection-delete]');
+	await menu(en.organize.deleteConfirm);
+	expect(q('[role=dialog]')!.textContent).toContain('Printers');
 	await click('[data-testid=collection-submit]');
 	expect(remove).toHaveBeenCalledExactlyOnceWith(
 		{ kind: 'org', orgId: 'o2' },
 		'oc2'
+	);
+});
+
+test('collections nest: new below the open one, moved within their scope, a parent shows the entries below, deleting names the sublevels', async () => {
+	const data = useDataStore();
+	const items = useItemsStore();
+	const save = vi.spyOn(data, 'saveCollection').mockResolvedValue('new');
+	const add = (id: string, name: string, parentId?: string) =>
+		items.records.set(id, {
+			id,
+			vaultId: 'd1',
+			revision: 1,
+			deletedAt: null,
+			record: { kind: 'collection', name, parentId },
+		});
+	add('c2', 'Berlin', 'c1');
+	add('c3', 'Zoo');
+	put('Mail', 'v1', { collections: ['c2'] });
+	await mountVault();
+	await click('[data-testid=collection-c1]');
+	expect(titles()).toEqual(['Mail']);
+
+	await menu(en.collections.newSub);
+	const name = q<HTMLInputElement>('[data-testid=collection-name]')!;
+	name.value = 'Köln';
+	name.dispatchEvent(new Event('input', { bubbles: true }));
+	await flushPromises();
+	await click('[data-testid=collection-submit]');
+	const scope = { kind: 'user' };
+	expect(save).toHaveBeenLastCalledWith(scope, null, 'Köln', 'c1');
+
+	await menu(en.organize.move);
+	const parent = q<HTMLSelectElement>('[data-testid=collection-parent]')!;
+	expect([...parent.options].map((o) => o.textContent.trim())).toEqual([
+		en.organize.topLevel,
+		'Zoo',
+	]);
+	parent.value = 'c3';
+	parent.dispatchEvent(new Event('change', { bubbles: true }));
+	await click('[data-testid=collection-submit]');
+	expect(save).toHaveBeenLastCalledWith(scope, 'c1', 'Clients', 'c3');
+
+	await menu(en.organize.deleteConfirm);
+	expect(q('[role=dialog]')!.textContent).toContain('one collection below');
+	await click('[data-testid=collection-cancel]');
+
+	// Assigning names the whole path.
+	mounted?.unmount();
+	await mountVault(`/items/${put('Other')}`);
+	await more(en.collections.assign);
+	expect(q('[data-testid=assign-c2]')!.textContent.trim()).toBe(
+		'Clients / Berlin'
 	);
 });
 

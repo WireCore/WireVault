@@ -20,6 +20,9 @@ import {
 	test,
 	unlock,
 	watchCsp,
+	newFolder,
+	privateVault,
+	treeNode,
 } from './helpers';
 
 // Plaintext markers: none of them may reach the database.
@@ -169,10 +172,8 @@ test('trash, restore, purge; history restore', async () => {
 
 test('folder, tag and favorite filters', async () => {
 	await begin(page);
-	await page.getByTestId('folder-new').click();
-	await page.getByTestId('folder-name').fill(FOLDER);
-	await page.getByTestId('folder-submit').click();
-	await expect(page.getByRole('treeitem', { name: FOLDER })).toBeVisible();
+	await privateVault(page).click();
+	await newFolder(page, FOLDER);
 
 	await newItem(page, 'note', 'Plain-Item');
 	await save(page);
@@ -193,7 +194,7 @@ test('folder, tag and favorite filters', async () => {
 	await link(page, TAG).click();
 	await expect(row(page, TITLE)).toBeVisible();
 	await expect(row(page, 'Plain-Item')).toHaveCount(0);
-	await page.getByRole('treeitem', { name: FOLDER }).click();
+	await treeNode(page, FOLDER).click();
 	await expect(row(page, TITLE)).toBeVisible();
 	await expect(row(page, 'Plain-Item')).toHaveCount(0);
 	await link(page, 'All items').click();

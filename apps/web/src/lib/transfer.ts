@@ -510,7 +510,6 @@ export type ImportProgress = {
 };
 export type ImportOutcome = {
 	items: number;
-	folders: number;
 	warnings: ImportWarningJs[];
 };
 
@@ -830,5 +829,5 @@ export async function runImport(
 			step();
 		}
 	}
-	return { items: savedItems, folders: paths.length, warnings };
+	return { items: savedItems, warnings };
 }

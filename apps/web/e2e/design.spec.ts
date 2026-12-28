@@ -20,6 +20,9 @@ import {
 	test,
 	vaultLoaded,
 	openShare,
+	privateVault,
+	treeNode,
+	vaultMenu,
 } from './helpers';
 
 // Screenshots for Phase 7: one per board of docs/design/boards.md that the
@@ -510,12 +513,13 @@ test('quick search with and without results', async () => {
 test('empty states, dialogs, the menu of an entry and the trash', async () => {
 	await navLink('Mit mir geteilt').click();
 	await boardShot('Geteilt');
-	await page.getByTestId('folder-new').click();
+	await privateVault(page).click();
+	await (await vaultMenu(page, 'level.new')).click();
 	await expect(page.getByRole('dialog')).toBeVisible();
 	await boardShot('Ordner');
 	await page.getByTestId('folder-name').fill('Leer');
 	await page.getByTestId('folder-submit').click();
-	await page.getByRole('treeitem', { name: 'Leer' }).click();
+	await treeNode(page, 'Leer').click();
 	await boardShot('Ordner-leer');
 	await navLink('Alle Einträge').click();
 

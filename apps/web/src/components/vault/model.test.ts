@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { ItemJs } from '@wirevault/core-wasm';
-import { diffItems } from './model';
+import { countIn, diffItems } from './model';
 
 const doc = (
 	fields: {
@@ -58,4 +58,36 @@ test('diffItems sees a changed label, type or section, not only a changed value'
 		'changed',
 		['value'],
 	]);
+});
+
+test('entries are counted per node with its sublevels, each once, unknown and circular ones without harm', () => {
+	const node = (id: string, parentId: string | null) => ({
+		id,
+		parentId,
+		name: id,
+	});
+	const nodes = [
+		node('a', null),
+		node('b', 'a'),
+		node('c', 'b'),
+		node('lost', 'gone'),
+		node('x', 'y'),
+		node('y', 'x'),
+	];
+	const counts = countIn(nodes, [
+		['c'],
+		['a', 'c'],
+		['b'],
+		['lost'],
+		['deleted'],
+		[],
+		['x'],
+	]);
+	expect(Object.fromEntries(counts)).toEqual({
+		a: 3,
+		b: 3,
+		c: 2,
+		lost: 1,
+		x: 1,
+	});
 });

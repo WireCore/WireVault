@@ -123,6 +123,19 @@ async function vaultNamed(name) {
 	return items.vaults.find((v) => v.name === name).id;
 }
 
+/// A folder of the private vault.
+async function folderNamed(name) {
+	const vault = items.vaults.find((v) => !v.orgId);
+	const found = vault.folders.find((f) => f.name === name);
+	if (found) return found.id;
+	const id = uuidv7();
+	await items.changeFolders(vault.id, (list) => [
+		...list,
+		{ id, parentId: null, name },
+	]);
+	return id;
+}
+
 if (mode === 'bulk') {
 	// Sealed and sent in batches of 100, as the web app's import does.
 	const vaultId = await vaultNamed('Masse');
@@ -404,9 +417,7 @@ if (mode === 'autofill') {
 const privat = items.vaults.find((v) => !v.orgId).id;
 const infra = await vaultNamed('Infrastruktur');
 const buchhaltung = await vaultNamed('Buchhaltung');
-const arbeit =
-	items.folders.find((f) => f.name === 'Arbeit') ??
-	(await items.createFolder('Arbeit'));
+const arbeit = await folderNamed('Arbeit');
 
 const ssh = await cryptoApi.importSshKey(
 	new TextEncoder().encode(fixture('ssh/openssh_ed25519')),
@@ -444,7 +455,7 @@ const seeds = [
 		'Newsletter',
 		privat,
 		{ username: 'team@nordlicht.example', password: REUSED },
-		{ folderId: arbeit.id },
+		{ folder: arbeit },
 	],
 	[
 		'login',
@@ -597,7 +608,8 @@ for (const [type, title, vaultId, values, meta] of seeds) {
 		continue;
 	console.log(`${type}: ${title}`);
 	const saved = await items.save(draft, found?.item ?? draft.item);
-	if (meta) await items.setMeta(saved.id, meta);
+	if (meta?.folder) await items.placeItem(saved.id, meta.folder);
+	else if (meta) await items.setMeta(saved.id, meta);
 }
 console.log(`seeded ${seeds.length} items for ${email}`);
 process.exit(0);

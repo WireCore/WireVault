@@ -1,11 +1,15 @@
 import type { FieldJs, ItemJs } from '@wirevault/core-wasm';
 import type { DataScope } from '@wirevault/client/stores/data';
 import { fieldsOf, fold, str, subtitle } from '@wirevault/ui/itemText';
-import { subtree } from '@wirevault/client/lib/tree';
+import {
+	subtree,
+	toTree,
+	type Branch,
+	type Node,
+} from '@wirevault/client/lib/tree';
 import { canWrite } from '@wirevault/client/model';
 import type {
 	DecryptedItem,
-	Folder,
 	Meta,
 	OrgMeta,
 	SharedInfo,
@@ -14,7 +18,8 @@ import type {
 
 export type Filter =
 	| { kind: 'all' | 'favorites' | 'trash' | 'shared' }
-	| { kind: 'org' | 'folder' | 'tag' | 'vault'; value: string }
+	| { kind: 'org' | 'tag' | 'vault'; value: string }
+	| { kind: 'folder'; vaultId: string; value: string }
 	| { kind: 'collection'; scope: DataScope; id: string };
 export type Sort = 'name' | 'modified' | 'created' | 'lastUsed';
 
@@ -42,8 +47,7 @@ export const createdAt = (id: string) =>
 	parseInt(id.replaceAll('-', '').slice(0, 12), 16) || 0;
 
 /// What the search looks at: never a `concealed` value.
-function haystack(entry: DecryptedItem, meta: Meta, folders: Folder[]) {
-	const folder = folders.find((f) => f.id === meta.folderId)?.name ?? '';
+function haystack(entry: DecryptedItem, meta: Meta, folder = '') {
 	return fold(
 		[
 			entry.item.title,
@@ -56,10 +60,30 @@ function haystack(entry: DecryptedItem, meta: Meta, folders: Folder[]) {
 	);
 }
 
+/// How many of the entries each node shows, sublevels included. `placed`:
+/// the nodes each entry lies in; one in several of a branch counts once.
+export function countIn(nodes: Node[], placed: Iterable<string[]>) {
+	const lines = new Map<string, string[]>();
+	const walk = (level: Branch[], above: string[]) => {
+		for (const { id, children } of level) {
+			const line = [...above, id];
+			lines.set(id, line);
+			walk(children, line);
+		}
+	};
+	walk(toTree(nodes), []);
+	const counts = new Map<string, number>();
+	for (const ids of placed)
+		for (const id of new Set(ids.flatMap((i) => lines.get(i) ?? [])))
+			counts.set(id, (counts.get(id) ?? 0) + 1);
+	return counts;
+}
+
 export function visible(
 	all: Iterable<DecryptedItem>,
 	metas: Map<string, Meta>,
-	folders: Folder[],
+	// The collections of the filter's scope.
+	collections: Node[],
 	filter: Filter,
 	query: string,
 	sort: Sort,
@@ -71,7 +95,14 @@ export function visible(
 ) {
 	const meta = (e: DecryptedItem) => metas.get(e.id) ?? NO_META;
 	const within =
-		filter.kind === 'folder' ? subtree(filter.value, folders) : null;
+		filter.kind === 'folder'
+			? subtree(
+					filter.value,
+					vaults.find((v) => v.id === filter.vaultId)?.folders ?? []
+				)
+			: filter.kind === 'collection'
+				? subtree(filter.id, collections)
+				: new Set<string>();
 	const orgVaults =
 		filter.kind === 'org'
 			? new Set(
@@ -81,6 +112,14 @@ export function visible(
 				)
 			: null;
 	const needle = fold(query.trim());
+	// Two vaults can hold the same folder id.
+	const folderNames = new Map(
+		needle
+			? vaults.flatMap((v) =>
+					v.folders.map((f) => [`${v.id}/${f.id}`, f.name] as const)
+				)
+			: []
+	);
 	const list = [...all].filter((e) => {
 		if (type && e.item.type !== type) return false;
 		if (filter.kind === 'trash') return e.deletedAt !== null;
@@ -92,7 +131,12 @@ export function visible(
 		if (filter.kind === 'favorites' && !m.favorite) return false;
 		if (filter.kind === 'tag' && !m.tags.includes(filter.value))
 			return false;
-		if (within && !(m.folderId && within.has(m.folderId))) return false;
+		const place = orgMetas.get(e.id)?.folderId;
+		if (
+			filter.kind === 'folder' &&
+			!(e.vaultId === filter.vaultId && place && within.has(place))
+		)
+			return false;
 		// Only items of the store: a collection has no items of its own (D31).
 		if (
 			filter.kind === 'collection' &&
@@ -100,10 +144,15 @@ export function visible(
 				filter.scope.kind === 'user'
 					? m.collections
 					: (orgMetas.get(e.id)?.collections ?? [])
-			).includes(filter.id)
+			).some((id) => within.has(id))
 		)
 			return false;
-		return !needle || haystack(e, m, folders).includes(needle);
+		return (
+			!needle ||
+			haystack(e, m, folderNames.get(`${e.vaultId}/${place}`)).includes(
+				needle
+			)
+		);
 	});
 	const time = (e: DecryptedItem) =>
 		Date.parse(

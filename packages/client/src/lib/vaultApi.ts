@@ -486,23 +486,6 @@ export const putOrgMeta = (
 		body,
 	});
 
-export const createFolder = (body: {
-	id: string;
-	parentId: string | null;
-	name: string;
-}) => apiFetch<Revision>('/api/v1/folders', { method: 'POST', body });
-
-export const updateFolder = (
-	id: string,
-	revision: number,
-	body: { parentId: string | null; name: string }
-) =>
-	apiFetch<Revision>(`/api/v1/folders/${enc(id)}`, {
-		method: 'PUT',
-		ifMatch: revision,
-		body,
-	});
-
 export const deleteFolder = (id: string, revision: number) =>
 	remove(`/api/v1/folders/${enc(id)}`, revision);
 

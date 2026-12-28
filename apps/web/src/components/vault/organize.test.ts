@@ -23,6 +23,7 @@ vi.mock('../../lib/authClient', () => ({ authClient: {} }));
 vi.mock('@wirevault/client/lib/keysApi', () => ({}));
 
 import VaultView from '../../views/VaultView.vue';
+import { useNavStore } from '../layout/nav';
 import { useItemsStore, type Meta } from '@wirevault/client/stores/items';
 import { useSessionStore } from '@wirevault/client/stores/session';
 import { useVaultStore } from '@wirevault/client/stores/vault';
@@ -133,16 +134,53 @@ const more = async (label: string) => {
 		.click();
 	await flushPromises();
 };
-const apiError = (code: string) =>
-	Object.assign(new Error(code), { code, status: 400, body: null });
-async function selectFolder(w: ReturnType<typeof mount>, name: string) {
-	const node = w
-		.findAll('[data-part=branch-control]')
-		.find((n) => n.text().startsWith(name))!;
-	(node.element as HTMLElement).focus();
-	await node.trigger('keydown', { key: 'Enter' });
+const openFolder = async (value: string, vaultId = 'v1') => {
+	useNavStore().filter = { kind: 'folder', vaultId, value };
 	await flushPromises();
+};
+/// The entries of the list's "more" menu; `label` picks one.
+async function listMenu(label?: string) {
+	if (!q('[data-testid=list-more]')) return [];
+	await click('[data-testid=list-more]');
+	const entries = qa('[role=menuitem]');
+	const labels = entries.map((e) => e.textContent.trim());
+	const one = entries.find((e) => e.textContent.trim() === label);
+	if (label) expect(labels).toContain(label);
+	if (one) one.click();
+	else await click('[data-testid=list-more]');
+	await flushPromises();
+	return labels;
 }
+const fill = async (sel: string, value: string, event = 'input') => {
+	const field = q<HTMLInputElement>(sel)!;
+	field.value = value;
+	field.dispatchEvent(new Event(event, { bubbles: true }));
+	await flushPromises();
+};
+const options = (sel: string) =>
+	qa(`${sel} option`).map((o) => o.textContent.trim());
+/// The store's folder change, run on the vault as it is.
+function realChanges() {
+	const items = useItemsStore();
+	return vi
+		.spyOn(items, 'changeFolders')
+		.mockImplementation((vaultId, change) => {
+			const vault = items.vaults.find((v) => v.id === vaultId)!;
+			vault.folders = change(vault.folders.map((f) => ({ ...f })));
+			return Promise.resolve();
+		});
+}
+const TREE = [
+	{ id: 'a', parentId: null, name: 'Alpha' },
+	{ id: 'b', parentId: 'a', name: 'Beta' },
+	{ id: 'c', parentId: null, name: 'Gamma' },
+];
+const FOLDER_ACTIONS = [
+	en.organize.newSubfolder,
+	en.organize.rename,
+	en.organize.move,
+	en.organize.deleteConfirm,
+];
 
 beforeEach(() => {
 	counter = 0;
@@ -176,65 +214,234 @@ afterEach(() => {
 	document.body.innerHTML = '';
 });
 
-test('moving a folder into its own subfolder is not offered; server F-CY is shown if it happens', async () => {
+test('a folder is made in the vault, a subfolder in the open folder, and both show at once', async () => {
 	const items = useItemsStore();
-	items.folders.push(
-		{ id: 'a', parentId: null, name: 'Alpha', revision: 1 },
-		{ id: 'b', parentId: 'a', name: 'Beta', revision: 1 },
-		{ id: 'c', parentId: null, name: 'Gamma', revision: 1 }
-	);
-	const move = vi
-		.spyOn(items, 'moveFolder')
-		.mockRejectedValue(apiError('F-CY'));
+	const change = realChanges();
 	const { wrapper } = await mountVault();
-	await selectFolder(wrapper, 'Alpha');
-	await wrapper.get('[data-testid=folder-move]').trigger('click');
-	await flushPromises();
-	const offered = qa('[data-testid=folder-parent] option').map((o) =>
-		o.textContent.trim()
-	);
-	expect(offered.some((o) => o.includes('Gamma'))).toBe(true);
-	expect(offered.some((o) => o.includes('Alpha'))).toBe(false);
-	expect(offered.some((o) => o.includes('Beta'))).toBe(false);
-
-	const select = q<HTMLSelectElement>('[data-testid=folder-parent]')!;
-	select.value = 'c';
-	select.dispatchEvent(new Event('change', { bubbles: true }));
+	await click('[data-testid=vault-v1]');
+	await listMenu(en.organize.createFolder);
+	expect(q('[role=dialog]')!.textContent).toContain(en.organize.newFolder);
+	await fill('[data-testid=folder-name]', '  Net ');
 	await click('[data-testid=folder-submit]');
-	expect(move).toHaveBeenCalledWith('a', 'c');
+	expect(change).toHaveBeenCalledWith('v1', expect.any(Function));
+	const [net] = items.vaults[0].folders;
+	expect(net).toMatchObject({ parentId: null, name: 'Net' });
+	expect(wrapper.get(`[data-testid=folder-${net.id}]`).text()).toBe('Net');
+
+	await click(`[data-testid=folder-${net.id}]`);
+	await listMenu(en.organize.newSubfolder);
+	await fill('[data-testid=folder-name]', 'LAN');
+	await click('[data-testid=folder-submit]');
+	const lan = items.vaults[0].folders[1];
+	expect(lan).toMatchObject({ parentId: net.id, name: 'LAN' });
+	expect(wrapper.get(`[data-testid=folder-${lan.id}]`).text()).toBe('LAN');
+});
+
+test('a folder is renamed and moved within its vault, never into itself or its sublevels', async () => {
+	const items = useItemsStore();
+	items.vaults[0].folders = [...TREE];
+	items.vaults.push({
+		...items.vaults[0],
+		id: 'v2',
+		folders: [{ id: 'x', parentId: null, name: 'Elsewhere' }],
+	});
+	const change = realChanges();
+	await mountVault();
+	await openFolder('a');
+	await listMenu(en.organize.rename);
+	expect(q<HTMLInputElement>('[data-testid=folder-name]')!.value).toBe(
+		'Alpha'
+	);
+	await fill('[data-testid=folder-name]', 'Omega');
+	await click('[data-testid=folder-submit]');
+	expect(items.vaults[0].folders[0]).toEqual({ ...TREE[0], name: 'Omega' });
+
+	await listMenu(en.organize.move);
+	expect(options('[data-testid=folder-parent]')).toEqual([
+		en.organize.topLevel,
+		'Gamma',
+	]);
+	await fill('[data-testid=folder-parent]', 'c', 'change');
+	await click('[data-testid=folder-submit]');
+	expect(items.vaults[0].folders[0].parentId).toBe('c');
+
+	change.mockRejectedValueOnce(new Error('FOLDER_CYCLE'));
+	await listMenu(en.organize.move);
+	await click('[data-testid=folder-submit]');
 	expect(q('[data-testid=folder-error]')!.textContent).toContain(
-		en.errors['F-CY']
+		en.errors.FOLDER_CYCLE
+	);
+	// The generic text of this code speaks of an entry.
+	change.mockRejectedValueOnce(new Error('ITEM_TOO_LARGE'));
+	await click('[data-testid=folder-submit]');
+	expect(q('[data-testid=folder-error]')!.textContent).toContain(
+		en.organize.foldersTooLarge
+	);
+	// Deleted on another device meanwhile: nothing is saved as if it worked.
+	change.mockImplementationOnce((_id, run) =>
+		Promise.resolve().then(() => void run([]))
+	);
+	await click('[data-testid=folder-submit]');
+	expect(q('[data-testid=folder-error]')!.textContent).toContain(
+		en.errors.ITEM_NOT_FOUND
 	);
 });
 
-test('deleting a folder leaves its items without folder in the list', async () => {
+test('deleting a folder names its sublevels, keeps the entries and falls back to the vault', async () => {
 	const items = useItemsStore();
-	items.folders.push({ id: 'f1', parentId: null, name: 'Work', revision: 1 });
-	put(item('note', 'Inside'), { meta: { folderId: 'f1' } });
-	const del = vi.spyOn(items, 'deleteFolder').mockImplementation(() => {
-		items.folders = [];
-		return Promise.resolve();
-	});
+	items.vaults[0].folders = [...TREE];
+	const inside = put(item('note', 'Inside'));
+	items.orgMetas.set(inside, { collections: [], folderId: 'b' });
+	const change = realChanges();
 	const { wrapper } = await mountVault();
-	await selectFolder(wrapper, 'Work');
+	await openFolder('a');
 	expect(titles(wrapper)).toEqual(['Inside']);
 
 	ui.confirm.mockResolvedValueOnce(false);
-	await wrapper.get('[data-testid=folder-delete]').trigger('click');
-	await flushPromises();
-	expect(del).not.toHaveBeenCalled();
+	await listMenu(en.organize.deleteConfirm);
+	const asked = ui.confirm.mock.calls[0][0] as { description: string };
+	expect(asked.description).toContain('Alpha');
+	expect(asked.description).toContain('one subfolder');
+	expect(asked.description).toContain('items stay');
+	expect(change).not.toHaveBeenCalled();
 
 	ui.confirm.mockResolvedValueOnce(true);
-	await wrapper.get('[data-testid=folder-delete]').trigger('click');
-	await flushPromises();
-	expect(del).toHaveBeenCalledWith('f1');
-	// Back on "All items": the item is there, its folder is gone.
-	await wrapper
-		.findAll('a')
-		.find((a) => a.text() === en.vault.filterAll)!
-		.trigger('click');
-	await flushPromises();
+	await listMenu(en.organize.deleteConfirm);
+	expect(items.vaults[0].folders).toEqual([TREE[2]]);
+	expect(useNavStore().filter).toEqual({ kind: 'vault', value: 'v1' });
 	expect(titles(wrapper)).toEqual(['Inside']);
+
+	// Deleted on another device while it is open.
+	await openFolder('c');
+	items.vaults[0].folders = [];
+	await flushPromises();
+	expect(useNavStore().filter).toEqual({ kind: 'vault', value: 'v1' });
+	items.vaults[0].folders = [...TREE];
+	await openFolder('c');
+	items.vaults = [];
+	await flushPromises();
+	expect(useNavStore().filter).toEqual({ kind: 'all' });
+});
+
+test('a reader, a suspended vault and an unreadable tree offer no change of folders', async () => {
+	const items = useItemsStore();
+	const [own] = items.vaults;
+	own.folders = [...TREE];
+	items.vaults.push(
+		{ ...own, id: 'read', role: 'read' },
+		{ ...own, id: 'write', role: 'write' },
+		{ ...own, id: 'suspended', suspended: true },
+		{ ...own, id: 'broken', folders: [], foldersUnreadable: true }
+	);
+	await mountVault();
+	for (const id of ['read', 'suspended']) {
+		await openFolder('a', id);
+		const labels = await listMenu();
+		for (const action of FOLDER_ACTIONS)
+			expect(labels).not.toContain(action);
+	}
+	await openFolder('a', 'write');
+	expect(await listMenu()).toEqual(expect.arrayContaining(FOLDER_ACTIONS));
+	for (const [id, offered] of [
+		['read', false],
+		['write', true],
+		['suspended', false],
+		['broken', false],
+	] as const) {
+		useNavStore().filter = { kind: 'vault', value: id };
+		await flushPromises();
+		expect((await listMenu()).includes(en.organize.createFolder)).toBe(
+			offered
+		);
+		expect(!!q('[data-testid=folders-unreadable]')).toBe(id === 'broken');
+	}
+});
+
+test('a new entry lands in the open folder; if that fails, the page says it is saved without', async () => {
+	const items = useItemsStore();
+	items.vaults[0].folders = [...TREE];
+	const draft = {
+		id: uuidAt(5_000_000),
+		vaultId: 'v1',
+		revision: 0,
+		item: item('note', ''),
+		deletedAt: null,
+		updatedAt: '',
+	};
+	vi.spyOn(items, 'create').mockResolvedValue(draft);
+	vi.spyOn(items, 'save').mockImplementation((entry) => {
+		items.items.set(entry.id, { ...entry, revision: 1 });
+		return Promise.resolve({ ...entry, revision: 1 });
+	});
+	const place = vi.spyOn(items, 'placeItem').mockResolvedValue(undefined);
+	const { router } = await mountVault();
+	const create = async () => {
+		useNavStore().request({ kind: 'newItem' });
+		await flushPromises();
+		await click('[data-testid=type-note]');
+		await fill('[data-testid=title]', 'New');
+		await click('[data-testid=save]');
+	};
+	await openFolder('b');
+	await create();
+	expect(place.mock.calls).toEqual([[draft.id, 'b']]);
+	expect(router.currentRoute.value.params.id).toBe(draft.id);
+
+	place.mockRejectedValueOnce(new Error('ORGANIZE_OFFLINE'));
+	await create();
+	const said = q('[data-testid=action-error]')!.textContent;
+	expect(said).toContain('saved');
+	expect(said).toContain(en.errors.ORGANIZE_OFFLINE);
+
+	// Not in a folder: nothing to place.
+	place.mockClear();
+	useNavStore().filter = { kind: 'vault', value: 'v1' };
+	await create();
+	expect(place).not.toHaveBeenCalled();
+});
+
+test('the path above an entry names every folder and opens it; only its vault folders are offered', async () => {
+	const items = useItemsStore();
+	items.vaults[0].folders = [...TREE];
+	items.vaults.push({
+		...items.vaults[0],
+		id: 'v2',
+		role: 'read',
+		folders: [{ id: 'x', parentId: null, name: 'Elsewhere' }],
+	});
+	const id = put(item('note', 'Deep'));
+	items.orgMetas.set(id, { collections: [], folderId: 'b' });
+	const place = vi.spyOn(items, 'placeItem').mockResolvedValue(undefined);
+	await mountVault(`/items/${id}`);
+	const parts = qa('[data-testid=item-path] button');
+	expect(parts.map((p) => p.textContent.trim())).toEqual([
+		'Private',
+		'Alpha',
+		'Beta',
+	]);
+	parts[1].click();
+	await flushPromises();
+	expect(useNavStore().filter).toEqual({
+		kind: 'folder',
+		vaultId: 'v1',
+		value: 'a',
+	});
+	expect(options('[data-testid=item-folder]')).toEqual([
+		en.organize.noFolder,
+		'Alpha',
+		'Alpha / Beta',
+		'Gamma',
+	]);
+	expect(q<HTMLSelectElement>('[data-testid=item-folder]')!.value).toBe('b');
+	await fill('[data-testid=item-folder]', '', 'change');
+	expect(place).toHaveBeenLastCalledWith(id, null);
+
+	// Read only: the path says it, nothing is offered.
+	items.items.get(id)!.vaultId = 'v2';
+	items.orgMetas.set(id, { collections: [], folderId: 'x' });
+	await flushPromises();
+	expect(q('[data-testid=item-path]')!.textContent).toContain('Elsewhere');
+	expect(q('[data-testid=item-folder]')).toBeNull();
 });
 
 test('tags are suggested from all own items and filter the list', async () => {
@@ -289,9 +496,10 @@ test('tag suggestions come from every own item', async () => {
 	expect(options).not.toContain('home');
 });
 
-test('folder and favorite are set through the meta; a too long tag shows its error', async () => {
+test('folder and favorite are set at the entry; a too long tag shows its error', async () => {
 	const items = useItemsStore();
-	items.folders.push({ id: 'f1', parentId: null, name: 'Work', revision: 1 });
+	items.vaults[0].folders = [{ id: 'f1', parentId: null, name: 'Work' }];
+	const placeItem = vi.spyOn(items, 'placeItem').mockResolvedValue(undefined);
 	const setMeta = vi.spyOn(items, 'setMeta').mockResolvedValue(undefined);
 	const trash = vi.spyOn(items, 'trash').mockResolvedValue(undefined);
 	const id = put(item('note', 'One'));
@@ -300,7 +508,7 @@ test('folder and favorite are set through the meta; a too long tag shows its err
 	select.value = 'f1';
 	select.dispatchEvent(new Event('change', { bubbles: true }));
 	await flushPromises();
-	expect(setMeta).toHaveBeenLastCalledWith(id, { folderId: 'f1' });
+	expect(placeItem).toHaveBeenLastCalledWith(id, 'f1');
 	await click('[data-testid=item-favorite]');
 	expect(setMeta).toHaveBeenLastCalledWith(id, { favorite: true });
 

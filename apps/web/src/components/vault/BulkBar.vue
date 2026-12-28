@@ -20,11 +20,11 @@
 	import { canWrite } from './model';
 
 	/// What the picked entries can get at once (also by drag and drop onto
-	/// the sidebar): a folder, another vault, the favourites, a collection,
+	/// the sidebar): a folder (also of another vault), another vault, the favourites, a collection,
 	/// the trash. Each goes item by item through the store; entries an action
 	/// does not apply to (shared with me, read only, another org) are skipped.
 	export type BulkAction =
-		| { kind: 'folder'; folderId: string | null }
+		| { kind: 'folder'; vaultId: string; folderId: string | null }
 		| { kind: 'vault'; vaultId: string }
 		| { kind: 'favorite'; on: boolean }
 		| { kind: 'collection'; id: string; on: boolean }
@@ -53,9 +53,17 @@
 	const orgOf = (vaultId: string) =>
 		items.vaults.find((v) => v.id === vaultId)?.orgId ?? null;
 
+	// The one vault all of them lie in, if its folders can be used.
+	const folderVault = computed(() => {
+		const list = props.ids.flatMap((id) => items.items.get(id) ?? []);
+		const vaultId = list[0]?.vaultId;
+		return list.every((e) => e.vaultId === vaultId && writable(e))
+			? items.vaults.find((v) => v.id === vaultId && v.folders.length)
+			: undefined;
+	});
 	const folders = computed(() => [
 		{ value: '-', label: t('organize.noFolder') },
-		...pathOptions(items.folders),
+		...pathOptions(folderVault.value?.folders ?? []),
 	]);
 	const vaults = computed(() =>
 		items.vaults
@@ -71,15 +79,11 @@
 				name: o.name,
 			})),
 		].flatMap(({ org, name }) =>
-			data
-				.collections(
+			pathOptions(
+				data.collectionNodes(
 					org ? { kind: 'org', orgId: org } : { kind: 'user' }
 				)
-				.map((c) => ({
-					value: c.id,
-					label: `${name}: ${c.def.name}`,
-					org,
-				}))
+			).map((c) => ({ ...c, label: `${name}: ${c.label}`, org }))
 		)
 	);
 
@@ -134,9 +138,14 @@
 		)?.org;
 		const applies = (e: DecryptedItem) => {
 			switch (action.kind) {
-				case 'folder':
 				case 'favorite':
 					return own(e);
+				case 'folder':
+					return (
+						writable(e) &&
+						!e.deletedAt &&
+						canWrite(items.vaults, action.vaultId)
+					);
 				case 'collection':
 					return collectionOrg
 						? writable(e) && orgOf(e.vaultId) === collectionOrg
@@ -155,7 +164,13 @@
 		const run = (e: DecryptedItem) => {
 			switch (action.kind) {
 				case 'folder':
-					return items.setMeta(e.id, { folderId: action.folderId });
+					return e.vaultId === action.vaultId
+						? items.placeItem(e.id, action.folderId)
+						: items.moveToVault(
+								e.id,
+								action.vaultId,
+								action.folderId
+							);
 				case 'favorite':
 					return items.setMeta(e.id, { favorite: action.on });
 				case 'collection':
@@ -170,7 +185,7 @@
 		busy.value = true;
 		result.value = null;
 		if (
-			action.kind === 'vault' &&
+			(action.kind === 'vault' || action.kind === 'folder') &&
 			!(await confirmMove(targets, action.vaultId))
 		) {
 			busy.value = false;
@@ -199,9 +214,10 @@
 
 	function pickFolder(value: string) {
 		folder.value = '';
-		if (value)
+		if (value && folderVault.value)
 			void apply({
 				kind: 'folder',
+				vaultId: folderVault.value.id,
 				folderId: value === '-' ? null : value,
 			});
 	}
@@ -229,6 +245,7 @@
 			class="flex flex-wrap items-center gap-2"
 		>
 			<NativeSelect
+				v-if="folderVault"
 				v-model="folder"
 				data-testid="bulk-folder"
 				:disabled="busy"

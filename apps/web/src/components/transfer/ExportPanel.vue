@@ -39,12 +39,18 @@
 			id: v.id,
 			name: v.name,
 			blocked: exportBlocked(v),
+			foldersUnreadable: v.foldersUnreadable,
 		}))
 	);
 	const chosen = computed(() =>
 		vaults.value
 			.filter((v) => !v.blocked && !unchecked.value.has(v.id))
 			.map((v) => v.id)
+	);
+	const withoutFolders = computed(() =>
+		vaults.value
+			.filter((v) => v.foldersUnreadable && chosen.value.includes(v.id))
+			.map((v) => v.name)
 	);
 	const anyBlocked = computed(() => vaults.value.some((v) => v.blocked));
 	function toggle(id: string, on: boolean) {
@@ -147,6 +153,16 @@
 					>{{ v.name }}</Checkbox
 				>
 				<p v-if="anyBlocked">{{ t('transfer.exportBlocked') }}</p>
+				<Alert
+					v-if="withoutFolders.length"
+					status="warn"
+					data-testid="export-folders-unreadable"
+					>{{
+						t('transfer.exportFoldersUnreadable', {
+							vaults: withoutFolders.join(', '),
+						})
+					}}</Alert
+				>
 			</div>
 			<Field :label="t('transfer.exportPassword')">
 				<PasswordInput

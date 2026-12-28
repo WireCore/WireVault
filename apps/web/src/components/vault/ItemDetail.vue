@@ -5,6 +5,7 @@
 		Building2,
 		ChevronRight,
 		Ellipsis,
+		Folder,
 		History,
 		Library,
 		Lock,
@@ -28,7 +29,7 @@
 		confirm,
 		type MenuEntry,
 	} from '@wirecore/wirelayer-vue';
-	import { pathOptions } from '@wirevault/client/lib/tree';
+	import { pathOf, pathOptions } from '@wirevault/client/lib/tree';
 	import { canShare as canShareItem } from '@wirevault/client/lib/shareRules';
 	import { useHealthStore } from '@wirevault/client/stores/health';
 	import {
@@ -61,13 +62,6 @@
 	const errorText = useErrorText();
 
 	const meta = computed(() => items.metas.get(props.entry.id) ?? NO_META);
-	const folders = computed(() => pathOptions(items.folders));
-	// A folder that was deleted counts as none.
-	const folderId = computed(() =>
-		items.folders.some((f) => f.id === meta.value.folderId)
-			? (meta.value.folderId ?? '')
-			: ''
-	);
 	// Suggestions: the tags of all own items.
 	const allTags = computed(() => [
 		...new Set([...items.metas.values()].flatMap((m) => m.tags)),
@@ -79,6 +73,11 @@
 	const vault = computed(() =>
 		items.vaults.find((v) => v.id === props.entry.vaultId)
 	);
+	// Only the folders of its vault, for those who may write there.
+	const folders = computed(() =>
+		writable.value ? pathOptions(vault.value?.folders ?? []) : []
+	);
+	const folderId = computed(() => items.placeOf(props.entry.id));
 	// Data vault items never reach this list; the server checks it again.
 	const canShare = computed(() => canShareItem(items, props.entry));
 	const error = ref('');
@@ -139,7 +138,7 @@
 		() => props.entry.item.type,
 		() => props.entry.vaultId
 	);
-	// Where the entry lies: its org and vault, each opens in the list.
+	// Where the entry lies: its org, vault and folders, each opens in the list.
 	const nav = useNavStore();
 	const orgs = useOrgsStore();
 	const path = computed(() => {
@@ -162,6 +161,15 @@
 							icon: v.orgId ? Vault : Lock,
 							filter: { kind: 'vault' as const, value: v.id },
 						},
+						...pathOf(folderId.value ?? '', v.folders).map((f) => ({
+							name: f.name,
+							icon: Folder,
+							filter: {
+								kind: 'folder' as const,
+								vaultId: v.id,
+								value: f.id,
+							},
+						})),
 					]
 				: []),
 		];
@@ -173,10 +181,14 @@
 		<nav
 			v-if="path.length"
 			:aria-label="t('vault.location')"
-			class="-mt-1 -ms-2 flex min-w-0 items-center text-muted"
+			class="-mt-1 -ms-2 flex min-w-0 flex-wrap items-center text-muted"
 			data-testid="item-path"
 		>
-			<template v-for="(place, i) in path" :key="place.filter.value">
+			<span
+				v-for="(place, i) in path"
+				:key="place.filter.value"
+				class="flex max-w-full min-w-0 items-center"
+			>
 				<ChevronRight
 					v-if="i"
 					class="size-3.5 shrink-0"
@@ -191,7 +203,7 @@
 					@click="nav.filter = place.filter"
 					><span class="truncate">{{ place.name }}</span></Button
 				>
-			</template>
+			</span>
 		</nav>
 		<header class="flex flex-wrap items-center gap-3">
 			<ItemAvatar
@@ -321,14 +333,16 @@
 		/>
 		<section v-if="!entry.deletedAt && !shared" class="flex flex-col gap-2">
 			<NativeSelect
+				v-if="folders.length"
 				data-testid="item-folder"
 				class="max-w-64"
-				:model-value="folderId"
+				:model-value="folderId ?? ''"
 				:items="folders"
 				:placeholder="t('organize.noFolder')"
 				:aria-label="t('organize.folder')"
 				@update:model-value="
-					(id: string) => setMeta({ folderId: id || null })
+					(id: string) =>
+						run(() => items.placeItem(entry.id, id || null))
 				"
 			/>
 			<TagsInput

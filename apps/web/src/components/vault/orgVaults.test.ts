@@ -366,7 +366,11 @@ test.each([
 		await click('[data-testid=history]');
 		expect(q('[data-testid=history-restore]') !== null).toBe(writes);
 		expect(await menuValues()).toEqual(
-			manages ? ['edit', 'share', 'pick', 'delete'] : ['pick']
+			manages
+				? ['level.new', 'edit', 'share', 'pick', 'delete']
+				: writes
+					? ['level.new', 'pick']
+					: ['pick']
 		);
 		// The org under the title; a vault to read only says so.
 		const info = q('[data-testid=vault-info]')!.textContent;

@@ -510,6 +510,20 @@ test('export contains only the chosen vaults and their folders', async () => {
 	expect(payload.items[0].folderId).toBe(f1.id);
 });
 
+test('the export panel names chosen vaults whose folders cannot be read', async () => {
+	await loadVaults('member', true);
+	mountIt(ExportPanel);
+	expect(q('[data-testid=export-folders-unreadable]')).toBeNull();
+	items.vaults.find((v) => v.id === 'v2')!.foldersUnreadable = true;
+	await flushPromises();
+	expect(text('[data-testid=export-folders-unreadable]')).toContain(
+		'Acme vault'
+	);
+	box('v2').click();
+	await flushPromises();
+	expect(q('[data-testid=export-folders-unreadable]')).toBeNull();
+});
+
 test('member cannot choose org vaults when export is blocked', async () => {
 	await loadVaults('member', false);
 	mountIt(ExportPanel);
@@ -844,10 +858,37 @@ test('folders that cannot be saved stop the import with the error shown', async 
 	);
 	await choose(w);
 	await click('[data-testid=import-start]');
-	expect(text('[data-testid=import-error]')).not.toBe('');
+	expect(text('[data-testid=import-error]')).toBe(
+		`${en.transfer.nothingSaved} ${en.errors.RL}`
+	);
 	expect(q('[data-testid=import-file]')).not.toBeNull();
 	expect(api.putFolders).toHaveBeenCalledOnce();
 	expect(api.importItems).not.toHaveBeenCalled();
+	// Too many long names: said of the folders, not of an entry.
+	crypto.sealVaultFolders.mockRejectedValueOnce(new Error('ITEM_TOO_LARGE'));
+	await choose(w);
+	await click('[data-testid=import-start]');
+	expect(text('[data-testid=import-error]')).toBe(
+		`${en.transfer.nothingSaved} ${en.transfer.errors.ITEM_TOO_LARGE}`
+	);
+});
+
+test('of many folders that did not fit only some are listed, with the number of the others', async () => {
+	const w = await mountWizard();
+	importApi.detectImport.mockResolvedValue({ kind: 'bitwardenCsv' });
+	importApi.importFile.mockResolvedValue({
+		folders: Array.from({ length: 25 }, (_, i) => `${i}${'x'.repeat(200)}`),
+		items: [imported('one')],
+		warnings: [{ rowOrIndex: 1, code: 'SKIPPED_EMPTY', detail: '' }],
+	});
+	await choose(w);
+	await click('[data-testid=import-start]');
+	const lines = [
+		...document.body.querySelectorAll('[data-testid=import-done] li'),
+	].map((li) => li.textContent.trim());
+	expect(lines).toHaveLength(12);
+	expect(lines[0]).toContain(en.transfer.warning.SKIPPED_EMPTY);
+	expect(lines.at(-1)).toBe('and 15 more folders');
 });
 
 test('a failing batch stops the import and reports saved batches', async () => {

@@ -18,6 +18,7 @@ import { ACTION_TTL_MS, useNavStore } from './nav';
 import { DRAG_TYPE } from '../vault/selection';
 import { appHostKey, type AppHost } from '../../host';
 import { useItemsStore } from '@wirevault/client/stores/items';
+import { useOrgsStore } from '@wirevault/client/stores/orgs';
 import { useSessionStore } from '@wirevault/client/stores/session';
 import { useVaultStore } from '@wirevault/client/stores/vault';
 
@@ -92,13 +93,13 @@ beforeEach(() => {
 			keyStale: false,
 			exposedAt: null,
 			rotating: null,
-			folders: [],
+			folders: [
+				{ id: 'f2', parentId: null, name: 'Beta' },
+				{ id: 'f3', parentId: 'f1', name: 'Gamma' },
+				{ id: 'f1', parentId: null, name: 'Alpha' },
+			],
 			foldersUnreadable: false,
 		},
-	];
-	items.folders = [
-		{ id: 'f1', parentId: null, name: 'Alpha', revision: 1 },
-		{ id: 'f2', parentId: null, name: 'Beta', revision: 1 },
 	];
 	items.items.set('i1', {
 		id: 'i1',
@@ -161,23 +162,102 @@ test('below lg the sidebar opens as a drawer that closes once a filter is chosen
 	await vi.waitFor(() => expect(q('[role=dialog]')).toBeNull());
 });
 
-test('the folder tree of the sidebar works with the keyboard', async () => {
+const key = async (el: Element, name: string) => {
+	el.dispatchEvent(
+		new KeyboardEvent('keydown', { key: name, bubbles: true })
+	);
+	await flushPromises();
+};
+const click = async (sel: string) => {
+	q(sel)!.click();
+	await flushPromises();
+};
+const node = (id: string) => q(`[role=treeitem][data-value="${id}"]`)!;
+
+test('the folders of a vault are closed at first, open by keyboard and count their sublevels', async () => {
+	const items = useItemsStore();
+	const entry = items.items.get('i1')!;
+	items.items.set('i2', { ...entry, id: 'i2' });
+	items.items.set('i3', { ...entry, id: 'i3' });
+	items.items.set('i4', { ...entry, id: 'i4', deletedAt: '2026-01-02' });
+	items.orgMetas.set('i1', { collections: [], folderId: 'f1' });
+	items.orgMetas.set('i2', { collections: [], folderId: 'f3' });
+	items.orgMetas.set('i4', { collections: [], folderId: 'f3' });
 	await mountFrame();
-	const tree = q('[role=tree]')!;
-	const [alpha, beta] = [
-		...tree.querySelectorAll<HTMLElement>('[data-part=branch-control]'),
-	];
-	alpha.focus();
-	alpha.dispatchEvent(
-		new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })
-	);
+	const expander = q('[data-testid=vault-open-v1]')!;
+	expect(expander.getAttribute('aria-expanded')).toBe('false');
+	expect(expander.getAttribute('aria-label')).toContain('Private');
+	expect(q('[role=tree]')).toBeNull();
+	expect(q('[data-testid=vault-v1]')!.textContent).toContain('3');
+
+	expander.click();
 	await flushPromises();
-	expect(document.activeElement).toBe(beta);
-	beta.dispatchEvent(
-		new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
-	);
+	expect(expander.getAttribute('aria-expanded')).toBe('true');
+	expect(useNavStore().filter).toEqual({ kind: 'all' });
+	const alpha = node('f1');
+	expect(alpha.getAttribute('aria-expanded')).toBe('false');
+	expect(q('[data-testid=folder-f1]')!.textContent).toMatch(/Alpha\s*2$/);
+	expect(q('[data-testid=folder-f2]')!.textContent).toMatch(/Beta\s*$/);
+	// A folder without subfolders has nothing to open.
+	expect(node('f2').hasAttribute('aria-expanded')).toBe(false);
+
+	const row = alpha.querySelector<HTMLElement>('[data-part=branch-control]')!;
+	row.focus();
+	await key(row, 'ArrowRight');
+	expect(alpha.getAttribute('aria-expanded')).toBe('true');
+	// Choosing leaves the node as open as it was.
+	await key(row, 'Enter');
+	expect(useNavStore().filter).toEqual({
+		kind: 'folder',
+		vaultId: 'v1',
+		value: 'f1',
+	});
+	expect(alpha.getAttribute('aria-selected')).toBe('true');
+	expect(alpha.getAttribute('aria-expanded')).toBe('true');
+	await key(row, 'ArrowDown');
+	expect(document.activeElement).toBe(node('f3'));
+	await key(node('f3'), 'Enter');
+	expect(useNavStore().filter).toMatchObject({ value: 'f3' });
+	expect(q('[data-testid=folder-f3]')!.textContent).toMatch(/Gamma\s*1$/);
+});
+
+test('the chevron of a folder only opens it, a click on its name only chooses it', async () => {
+	await mountFrame();
+	await click('[data-testid=vault-open-v1]');
+	node('f1')
+		.querySelector<HTMLElement>('[data-part=branch-indicator] svg')!
+		.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 	await flushPromises();
-	expect(useNavStore().filter).toEqual({ kind: 'folder', value: 'f2' });
+	expect(node('f1').getAttribute('aria-expanded')).toBe('true');
+	expect(useNavStore().filter).toEqual({ kind: 'all' });
+	await click('[data-testid=folder-f1]');
+	expect(node('f1').getAttribute('aria-expanded')).toBe('true');
+	expect(useNavStore().filter).toMatchObject({ kind: 'folder', value: 'f1' });
+});
+
+test('a folder chosen elsewhere is shown: its vault and its parents open, and stay open on the next page', async () => {
+	const items = useItemsStore();
+	// Two vaults can hold the same folder id.
+	items.vaults.push({ ...items.vaults[0], id: 'v2', name: 'Copy' });
+	const router = await mountFrame();
+	useNavStore().filter = { kind: 'folder', vaultId: 'v1', value: 'f3' };
+	await flushPromises();
+	expect(
+		q('[data-testid=vault-open-v2]')!.getAttribute('aria-expanded')
+	).toBe('false');
+	expect(node('f1').getAttribute('aria-expanded')).toBe('true');
+	expect(node('f3').getAttribute('aria-selected')).toBe('true');
+	await click('[data-testid=vault-open-v2]');
+	expect(body().querySelectorAll('[aria-selected=true]')).toHaveLength(1);
+
+	wrapper!.unmount();
+	await mountFrame();
+	expect(node('f1').getAttribute('aria-expanded')).toBe('true');
+	expect(router).toBeDefined();
+	// Another account starts closed.
+	useSessionStore().user = { id: 'u2', email: 'bob@example.test' };
+	await flushPromises();
+	expect(q('[role=tree]')).toBeNull();
 });
 
 test('a filter chosen on another page opens the vault with it', async () => {
@@ -205,10 +285,14 @@ test('exactly one link is current: the filter on the vault page, the page elsewh
 
 test('an action of the sidebar chosen on another page opens the vault, which runs it', async () => {
 	const router = await mountFrame('/settings');
-	q<HTMLButtonElement>('[data-testid=folder-new]')!.click();
+	q<HTMLButtonElement>('[data-testid=collection-new-user]')!.click();
 	await flushPromises();
 	expect(router.currentRoute.value.name).toBe('home');
-	expect(useNavStore().action).toEqual({ kind: 'folder', action: 'new' });
+	expect(useNavStore().action).toEqual({
+		kind: 'collection',
+		action: 'new',
+		scope: { kind: 'user' },
+	});
 });
 
 test('the header starts a new entry from every page, unless nothing is writable', async () => {
@@ -226,7 +310,7 @@ test('the header starts a new entry from every page, unless nothing is writable'
 
 test('a pending action goes when the vault locks before the vault page opens', async () => {
 	await mountFrame('/settings');
-	q<HTMLButtonElement>('[data-testid=folder-new]')!.click();
+	q<HTMLButtonElement>('[data-testid=collection-new-user]')!.click();
 	useVaultStore().status = 'locked';
 	await flushPromises();
 	expect(useNavStore().action).toBeNull();
@@ -235,7 +319,7 @@ test('a pending action goes when the vault locks before the vault page opens', a
 test('a pending action goes when a guard sends the navigation elsewhere', async () => {
 	const router = await mountFrame('/settings');
 	redirectHome = true;
-	q<HTMLButtonElement>('[data-testid=folder-new]')!.click();
+	q<HTMLButtonElement>('[data-testid=collection-new-user]')!.click();
 	await flushPromises();
 	expect(router.currentRoute.value.name).toBe('unlock');
 	expect(useNavStore().action).toBeNull();
@@ -244,7 +328,7 @@ test('a pending action goes when a guard sends the navigation elsewhere', async 
 test('another account drops the pending action and the filter', async () => {
 	await mountFrame();
 	const nav = useNavStore();
-	nav.request({ kind: 'folder', action: 'new' });
+	nav.request({ kind: 'newItem' });
 	nav.filter = { kind: 'trash' };
 	useSessionStore().user = { id: 'u2', email: 'bob@example.test' };
 	await flushPromises();
@@ -256,11 +340,11 @@ test('a pending action expires', () => {
 	const nav = useNavStore();
 	vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
 	try {
-		nav.request({ kind: 'folder', action: 'new' });
+		nav.request({ kind: 'newItem' });
 		vi.setSystemTime(Date.now() + ACTION_TTL_MS);
 		expect(nav.take()).toBeNull();
-		nav.request({ kind: 'folder', action: 'new' });
-		expect(nav.take()).toEqual({ kind: 'folder', action: 'new' });
+		nav.request({ kind: 'newItem' });
+		expect(nav.take()).toEqual({ kind: 'newItem' });
 		expect(nav.take()).toBeNull();
 	} finally {
 		vi.useRealTimers();
@@ -291,6 +375,105 @@ test('a drop is never pending: it counts only on the vault page', async () => {
 		target: { kind: 'vault', id: 'v1' },
 		ids: ['i1'],
 	});
+});
+
+test('folders and collections take a drop, but only where the user may write', async () => {
+	const items = useItemsStore();
+	const [own] = items.vaults;
+	items.vaults.push(
+		{ ...own, id: 'v2', name: 'Read', role: 'read', orgId: 'o1' },
+		{ ...own, id: 'v3', name: 'Broken', foldersUnreadable: true }
+	);
+	items.dataVaults = [
+		{ ...own, id: 'd1' },
+		{ ...own, id: 'd2', orgId: 'o1' },
+	];
+	for (const [id, vaultId] of [
+		['c1', 'd1'],
+		['c2', 'd2'],
+	])
+		items.records.set(id, {
+			id,
+			vaultId,
+			revision: 1,
+			deletedAt: null,
+			record: { kind: 'collection', name: id },
+		});
+	Object.defineProperty(useOrgsStore(), 'orgs', {
+		value: [{ id: 'o1', name: 'Org', role: 'member', status: 'ready' }].map(
+			(o) => ({ ...o, membership: { memberId: 'm', key: null } })
+		),
+	});
+	await mountFrame();
+	const nav = useNavStore();
+	const dropped = (sel: string) => {
+		nav.action = null;
+		dropOn(q(sel)!, ['i1']);
+		return nav.action;
+	};
+	await click('[data-testid=vault-open-v1]');
+	expect(dropped('[data-testid=folder-f1]')).toEqual({
+		kind: 'drop',
+		target: { kind: 'folder', vaultId: 'v1', id: 'f1' },
+		ids: ['i1'],
+	});
+	expect(dropped('[data-testid=collection-c1]')).toEqual({
+		kind: 'drop',
+		target: { kind: 'collection', id: 'c1' },
+		ids: ['i1'],
+	});
+	// A reader sees the folders, but nothing there takes an entry.
+	await click('[data-testid=vault-open-v1]');
+	await click('[data-testid=vault-open-v2]');
+	expect(q('[data-testid=folder-f1]')!.textContent).toContain('Alpha');
+	for (const sel of [
+		'[data-testid=vault-v2]',
+		'[data-testid=folder-f1]',
+		'[data-testid=collection-c2]',
+	]) {
+		expect(dropped(sel)).toBeNull();
+		const over = new Event('dragover', { bubbles: true, cancelable: true });
+		Object.assign(over, { dataTransfer: { types: [DRAG_TYPE] } });
+		q(sel)!.dispatchEvent(over);
+		expect(over.defaultPrevented).toBe(false);
+	}
+});
+
+test('nested collections form a tree with their counts, an entry in two levels counts once', async () => {
+	const items = useItemsStore();
+	items.dataVaults = [{ ...items.vaults[0], id: 'd1' }];
+	for (const [id, parentId] of [
+		['c1', undefined],
+		['c2', 'c1'],
+	] as const)
+		items.records.set(id, {
+			id,
+			vaultId: 'd1',
+			revision: 1,
+			deletedAt: null,
+			record: { kind: 'collection', name: id, parentId },
+		});
+	items.metas.set('i1', {
+		folderId: null,
+		tags: [],
+		favorite: false,
+		lastUsedAt: null,
+		collections: ['c1', 'c2'],
+	});
+	await mountFrame();
+	expect(q('[data-testid=collection-c1]')!.textContent).toMatch(/c1\s*1$/);
+	expect(node('c1').getAttribute('aria-expanded')).toBe('false');
+	useNavStore().filter = {
+		kind: 'collection',
+		scope: { kind: 'user' },
+		id: 'c2',
+	};
+	await flushPromises();
+	expect(node('c1').getAttribute('aria-expanded')).toBe('true');
+	expect(node('c2').getAttribute('aria-selected')).toBe('true');
+	// Neither level has buttons of its own in the sidebar.
+	expect(q('[data-testid=collection-rename]')).toBeNull();
+	expect(q('[data-testid=folder-new]')).toBeNull();
 });
 
 test('Ctrl K opens the quick search; an item opens, the lock action locks', async () => {

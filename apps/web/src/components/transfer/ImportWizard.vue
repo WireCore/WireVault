@@ -21,6 +21,7 @@
 	} from '@wirevault/core-wasm';
 	import {
 		EXPORT_ENTRY,
+		ImportBatchError,
 		MAX_ARCHIVE_FILE,
 		MAX_IMPORT_FILE,
 		inImportWorker,
@@ -120,9 +121,20 @@
 				? t(`transfer.warning.${w.code}`)
 				: w.code
 		}${w.detail ? ` (${w.detail})` : ''} #${w.rowOrIndex}`;
-	const warnings = computed(
-		() => (outcome.value ?? result.value)?.warnings ?? []
-	);
+	// Each folder that does not fit has a line: only the first ones, then how
+	// many more.
+	const FOLDER_LINES = 10;
+	const warnings = computed(() => {
+		const all = (outcome.value ?? result.value)?.warnings ?? [];
+		const isFolder = (w: ImportWarningJs) => w.code === 'FOLDER_TRUNCATED';
+		const folders = all.filter(isFolder);
+		const rest = folders.length - FOLDER_LINES;
+		return [
+			...all.filter((w) => !isFolder(w)).map(warningText),
+			...folders.slice(0, FOLDER_LINES).map(warningText),
+			...(rest > 0 ? [t('transfer.moreFolders', { n: rest }, rest)] : []),
+		];
+	});
 
 	const isLocked = (e: unknown) => (e as Error).message === 'LOCKED';
 
@@ -300,7 +312,10 @@
 			if (signal.aborted || isLocked(e)) return;
 			// A second try would duplicate what is stored: start over.
 			result.value = null;
-			error.value = errorText(e);
+			error.value =
+				e instanceof ImportBatchError
+					? errorText(e)
+					: `${t('transfer.nothingSaved')} ${errorText(e)}`;
 			step.value = 'file';
 		} finally {
 			archive?.close();
@@ -406,7 +421,7 @@
 			}}</Alert>
 			<ul v-if="warnings.length" class="max-h-64 overflow-auto">
 				<li v-for="(w, i) in warnings" :key="i">
-					{{ warningText(w) }}
+					{{ w }}
 				</li>
 			</ul>
 			<Button data-testid="import-start" @click="start">{{
@@ -439,7 +454,7 @@
 			}}</Alert>
 			<ul v-if="warnings.length" class="max-h-64 overflow-auto">
 				<li v-for="(w, i) in warnings" :key="i">
-					{{ warningText(w) }}
+					{{ w }}
 				</li>
 			</ul>
 		</div>

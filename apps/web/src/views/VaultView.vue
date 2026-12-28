@@ -18,6 +18,8 @@
 	import {
 		ArrowDownUp,
 		Ellipsis,
+		FolderInput,
+		FolderPlus,
 		ListChecks,
 		ListFilter,
 		Pencil,
@@ -39,7 +41,8 @@
 		type MenuEntry,
 	} from '@wirecore/wirelayer-vue';
 	import AppFrame from '../components/layout/AppFrame.vue';
-	import { useNavStore } from '../components/layout/nav';
+	import { useNavStore, type NavAction } from '../components/layout/nav';
+	import { pathOf, subtree } from '@wirevault/client/lib/tree';
 	import BulkBar from '../components/vault/BulkBar.vue';
 	import CollectionDialog from '../components/vault/CollectionDialog.vue';
 	import FolderDialog from '../components/vault/FolderDialog.vue';
@@ -74,6 +77,8 @@
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 	import { useVaultStore } from '@wirevault/client/stores/vault';
 
+	type LevelAction = 'new' | 'rename' | 'move' | 'delete';
+
 	const { t } = useI18n();
 	const route = useRoute();
 	const router = useRouter();
@@ -99,7 +104,8 @@
 	const folderDialog = ref<{
 		mode: 'new' | 'rename' | 'move';
 		open: boolean;
-	}>({ mode: 'new', open: false });
+		vaultId: string;
+	}>({ mode: 'new', open: false, vaultId: '' });
 	// `orgId` of a new vault; `vault` of a rename.
 	const vaultDialog = ref<{
 		mode: 'new' | 'rename';
@@ -107,9 +113,11 @@
 		orgId?: string;
 	}>({ mode: 'new', open: false });
 	const collectionDialog = ref<{
-		mode: 'new' | 'rename' | 'delete';
+		mode: 'new' | 'rename' | 'move' | 'delete';
 		open: boolean;
 		scope: DataScope;
+		// Of a new one: the collection it goes into.
+		parentId?: string;
 	}>({ mode: 'new', open: false, scope: { kind: 'user' } });
 	const shareOpen = ref(false);
 	// Multi-selection of the list; none in the trash and "shared with me".
@@ -155,6 +163,19 @@
 				)
 			: undefined
 	);
+	// The open folder and its vault; without the folder once it is gone.
+	const folderVault = computed(() => {
+		const f = filter.value;
+		return f.kind === 'folder'
+			? items.vaults.find((v) => v.id === f.vaultId)
+			: undefined;
+	});
+	const folder = computed(() => {
+		const f = filter.value;
+		return f.kind === 'folder'
+			? folderVault.value?.folders.find((x) => x.id === f.value)
+			: undefined;
+	});
 	// New items go to the chosen vault (or one of the chosen org) if it allows
 	// writing.
 	const target = computed(() => {
@@ -166,7 +187,7 @@
 						(v) =>
 							v.orgId === f.value && canWrite(items.vaults, v.id)
 					)?.id
-				: chosen.value?.id
+				: (chosen.value ?? folderVault.value)?.id
 		);
 	});
 	// Only org vaults are managed here; the private vault stays as it is.
@@ -184,25 +205,51 @@
 		() => chosen.value?.role === 'manage' && !chosen.value.suspended
 	);
 
-	// Under the title: the vault's org, and whether it only reads.
-	const subheading = computed(() =>
-		chosen.value
-			? [
-					orgs.orgs.find((o) => o.id === chosen.value?.orgId)?.name,
-					canWrite(items.vaults, chosen.value.id)
-						? ''
-						: t('vault.onlyRead'),
-				]
-					.filter(Boolean)
-					.join(' · ')
-			: ''
-	);
+	// Its folders can be changed: write right and a tree that opened.
+	const organizable = computed(() => {
+		const v = chosen.value ?? folderVault.value;
+		return v && !v.foldersUnreadable && canWrite(items.vaults, v.id)
+			? v
+			: undefined;
+	});
+
+	// Under the title: where it lies (a vault's org, a folder's vault and
+	// parents, a collection's parents), and whether the vault only reads.
+	const subheading = computed(() => {
+		const f = filter.value;
+		if (f.kind === 'collection')
+			return pathOf(f.id, data.collectionNodes(f.scope))
+				.slice(0, -1)
+				.map((n) => n.name)
+				.join(' › ');
+		const v = chosen.value ?? folderVault.value;
+		if (!v) return '';
+		const place = [
+			orgs.orgs.find((o) => o.id === v.orgId)?.name,
+			...(folder.value
+				? [
+						v.name,
+						...pathOf(folder.value.id, v.folders)
+							.slice(0, -1)
+							.map((n) => n.name),
+					]
+				: []),
+		];
+		return [
+			place.filter(Boolean).join(' › '),
+			canWrite(items.vaults, v.id) ? '' : t('vault.onlyRead'),
+		]
+			.filter(Boolean)
+			.join(' · ');
+	});
 
 	const entries = computed(() =>
 		visible(
 			items.items.values(),
 			items.metas,
-			items.folders,
+			filter.value.kind === 'collection'
+				? data.collectionNodes(filter.value.scope)
+				: [],
 			filter.value,
 			query.value,
 			sort.value,
@@ -217,15 +264,19 @@
 		const shown = new Set(entries.value.map((e) => e.id));
 		return picked.value.filter((id) => shown.has(id));
 	});
-	// Dragged entries dropped onto a folder or vault of the sidebar.
-	function dropped(
-		target: { kind: 'folder' | 'vault'; id: string },
-		ids: string[]
-	) {
+	// Dragged entries dropped onto a vault, folder or collection of the
+	// sidebar.
+	function dropped({ target, ids }: Extract<NavAction, { kind: 'drop' }>) {
 		void bulk.value?.apply(
 			target.kind === 'folder'
-				? { kind: 'folder', folderId: target.id }
-				: { kind: 'vault', vaultId: target.id },
+				? {
+						kind: 'folder',
+						vaultId: target.vaultId,
+						folderId: target.id,
+					}
+				: target.kind === 'vault'
+					? { kind: 'vault', vaultId: target.id }
+					: { kind: 'collection', id: target.id, on: true },
 			ids
 		);
 	}
@@ -301,10 +352,49 @@
 			),
 		},
 	]);
-	// The list's other actions: those of the chosen vault, and picking entries
-	// (the only way to the checkboxes without a mouse or keyboard).
+	// What the open folder or collection offers (`level.…`): one below it, a
+	// new name, another place and deleting it.
+	const levelMenu = computed<MenuEntry[]>(() => {
+		const f = filter.value;
+		const sub =
+			folder.value && organizable.value
+				? 'organize.newSubfolder'
+				: f.kind === 'collection' &&
+					  collection.value &&
+					  data.canEdit(f.scope)
+					? 'collections.newSub'
+					: '';
+		return sub
+			? [
+					{ value: 'level.new', label: t(sub), icon: FolderPlus },
+					{
+						value: 'level.rename',
+						label: t('organize.rename'),
+						icon: Pencil,
+					},
+					{
+						value: 'level.move',
+						label: t('organize.move'),
+						icon: FolderInput,
+					},
+				]
+			: [];
+	});
+	// The list's other actions: those of the chosen vault, folder or
+	// collection, and picking entries (the only way to the checkboxes without
+	// a mouse or keyboard).
 	const picking = ref(false);
 	const moreMenu = computed<MenuEntry[]>(() => [
+		...levelMenu.value,
+		...(chosen.value && organizable.value
+			? [
+					{
+						value: 'level.new',
+						label: t('organize.createFolder'),
+						icon: FolderPlus,
+					},
+				]
+			: []),
 		...(editable.value
 			? [{ value: 'edit', label: t('vault.rename'), icon: Pencil }]
 			: []),
@@ -337,9 +427,32 @@
 					},
 				]
 			: []),
+		...(levelMenu.value.length
+			? [
+					{ type: 'separator' as const },
+					{
+						value: 'level.delete',
+						label: t('organize.deleteConfirm'),
+						icon: Trash2,
+						danger: true,
+					},
+				]
+			: []),
 	]);
 	function more(action: string) {
-		if (action === 'edit')
+		if (action.startsWith('level.')) {
+			const mode = action.slice(6) as LevelAction;
+			const f = filter.value;
+			if (f.kind === 'collection')
+				collectionDialog.value = {
+					mode,
+					open: true,
+					scope: f.scope,
+					parentId: mode === 'new' ? f.id : undefined,
+				};
+			else if (organizable.value)
+				void folderAction(mode, organizable.value.id);
+		} else if (action === 'edit')
 			vaultDialog.value = { mode: 'rename', open: true };
 		else if (action === 'share') shareOpen.value = true;
 		else if (action === 'delete') void deleteVault();
@@ -378,6 +491,7 @@
 			if (status !== 'unlocked') {
 				editing.value = null;
 				folderDialog.value.open = false;
+				newPlace = undefined;
 			}
 		}
 	);
@@ -385,10 +499,18 @@
 	onBeforeRouteLeave(closeEditor);
 	onBeforeRouteUpdate(closeEditor);
 
+	// The folder a new entry goes into once it is saved.
+	let newPlace: { id: string; name: string; entryId: string } | undefined;
 	async function startNew(type: string) {
 		if (!(await closeEditor())) return;
+		// Of the folder open now, not when the entry is saved.
+		const into =
+			folder.value && target.value === folderVault.value?.id
+				? folder.value
+				: undefined;
 		try {
 			editing.value = await items.create(type, target.value);
+			newPlace = into && { ...into, entryId: editing.value.id };
 		} catch {
 			error.value = true;
 		}
@@ -417,7 +539,18 @@
 
 	async function saved(entry: DecryptedItem) {
 		editing.value = null;
+		const place = newPlace?.entryId === entry.id ? newPlace : undefined;
+		newPlace = undefined;
 		await router.push({ name: 'item', params: { id: entry.id } });
+		if (!place) return;
+		try {
+			await items.placeItem(entry.id, place.id);
+		} catch (e) {
+			actionError.value = t('organize.placeFailed', {
+				folder: place.name,
+				reason: errorText(e),
+			});
+		}
 	}
 
 	// The collection of the filter, while it exists; one that went away
@@ -441,12 +574,15 @@
 			filter.value = { kind: 'all' };
 	});
 
-	const folder = computed(() =>
-		filter.value.kind === 'folder'
-			? items.folders.find(
-					(f) => f.id === (filter.value as { value: string }).value
-				)
-			: undefined
+	// So does a folder's: its vault shows, as long as that is there.
+	watch(
+		() => filter.value.kind === 'folder' && !folder.value,
+		(gone) => {
+			if (gone)
+				filter.value = folderVault.value
+					? { kind: 'vault', value: folderVault.value.id }
+					: { kind: 'all' };
+		}
 	);
 
 	// The list's title: what the filter shows.
@@ -485,25 +621,33 @@
 			!editing.value
 	);
 
-	async function folderAction(action: 'new' | 'rename' | 'move' | 'delete') {
+	async function folderAction(action: LevelAction, vaultId: string) {
 		actionError.value = '';
 		partial.value = false;
 		if (action !== 'delete') {
-			folderDialog.value = { mode: action, open: true };
+			folderDialog.value = { mode: action, open: true, vaultId };
 			return;
 		}
-		if (!folder.value) return;
+		const gone = folder.value;
+		if (!gone || !folderVault.value) return;
+		const n = subtree(gone.id, folderVault.value.folders).size - 1;
 		const sure = await confirm({
 			title: t('organize.deleteFolderTitle'),
-			description: t('organize.deleteFolderBody'),
+			description: t(
+				'organize.deleteFolderBody',
+				{ name: gone.name, n },
+				n
+			),
 			confirmLabel: t('organize.deleteConfirm'),
 			cancelLabel: t('organize.cancel'),
 			status: 'danger',
 		});
 		if (!sure) return;
 		try {
-			await items.deleteFolder(folder.value.id);
-			filter.value = { kind: 'all' };
+			await items.changeFolders(vaultId, (list) => {
+				const ids = subtree(gone.id, list);
+				return list.filter((f) => !ids.has(f.id));
+			});
 		} catch (e) {
 			actionError.value = errorText(e);
 		}
@@ -562,7 +706,8 @@
 			const next = nav.take();
 			if (!next) return;
 			if (next.kind === 'newItem') chooserOpen.value = true;
-			else if (next.kind === 'folder') void folderAction(next.action);
+			else if (next.kind === 'folder')
+				void folderAction(next.action, next.vaultId);
 			else if (next.kind === 'createVault')
 				vaultDialog.value = {
 					mode: 'new',
@@ -575,7 +720,7 @@
 					open: true,
 					scope: next.scope,
 				};
-			else dropped(next.target, next.ids);
+			else dropped(next);
 		},
 		{ immediate: true }
 	);
@@ -756,6 +901,15 @@
 							{{ t('vault.rotationBody') }}</Alert
 						>
 					</div>
+					<!-- While a rotation runs, the note above says why. -->
+					<div
+						v-if="chosen?.foldersUnreadable && !chosen.rotating"
+						class="px-4"
+					>
+						<Alert status="warn" data-testid="folders-unreadable">{{
+							t('errors.FOLDERS_UNREADABLE')
+						}}</Alert>
+					</div>
 					<div v-if="type" class="px-4">
 						<Button
 							variant="secondary"
@@ -832,7 +986,7 @@
 						:selected="selected?.id"
 						:origin="filter.kind === 'shared'"
 						:picking="picking"
-						:in-vault="!!chosen"
+						:in-vault="!!(chosen ?? folderVault)"
 						@update:picked="picked = $event"
 						@trash="unreadableAction('trash', $event)"
 						@purge="unreadableAction('purge', $event)"
@@ -925,12 +1079,13 @@
 			:mode="collectionDialog.mode"
 			:scope="collectionDialog.scope"
 			:collection="collection"
+			:parent-id="collectionDialog.parentId"
 		/>
 		<FolderDialog
 			v-model:open="folderDialog.open"
 			:mode="folderDialog.mode"
 			:folder="folder"
-			:folders="items.folders"
+			:vault-id="folderDialog.vaultId"
 		/>
 	</AppFrame>
 </template>

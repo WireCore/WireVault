@@ -165,7 +165,6 @@ const SCHEMA_VERSION = 1;
 const FIRST_VERSION = 1;
 const MAX_TAGS = 50;
 const MAX_TAG_CHARS = 64;
-const MAX_FOLDER_NAME = 200;
 const MAX_FOLDER_DEPTH = 20;
 // The server's limit for a sealed `ItemUserMeta`.
 const MAX_SEALED_META = 4096;
@@ -1689,7 +1688,8 @@ export const useItemsStore = defineStore('items', () => {
 	/// move goes once more at its revision, as long as the item key is the
 	/// same. It lands in folder `folderId` of that vault, else at the top
 	/// level; `MOVE_PLACE_FAILED`: it moved, but the place was not stored.
-	/// The same call again then only places it.
+	/// The same call again then only places it. For an item already in that
+	/// vault no folder means out of its folder, to the top level.
 	const moveToVault = (
 		id: string,
 		vaultId: string,
@@ -2241,50 +2241,7 @@ export const useItemsStore = defineStore('items', () => {
 		);
 	}
 
-	function sealFolder(id: string, name: string) {
-		if (name.length > MAX_FOLDER_NAME)
-			throw new Error('FOLDER_NAME_TOO_LONG');
-		if (dataKey === undefined) throw new Error('NOT_LOADED');
-		return crypto.sealUserData(dataKey, 'folder', userId(), id, name);
-	}
-
-	async function createFolder(name: string, parentId: string | null = null) {
-		const mine = epoch;
-		const id = uuidv7();
-		const sealed = await sealFolder(id, name);
-		await proven(() => api.createFolder({ id, parentId, name: sealed }));
-		const folder = { id, parentId, name, revision: 1 };
-		if (mine === epoch) folders.value.push(folder);
-		return folder;
-	}
-
-	async function updateFolder(
-		id: string,
-		parentId: string | null,
-		name: string
-	) {
-		const folder = folders.value.find((f) => f.id === id);
-		if (!folder) throw new Error('FOLDER_NOT_FOUND');
-		const sealed = await sealFolder(id, name);
-		const { revision } = await proven(() =>
-			api.updateFolder(id, folder.revision, { parentId, name: sealed })
-		);
-		Object.assign(folder, { parentId, name, revision });
-	}
-
-	const renameFolder = (id: string, name: string) =>
-		updateFolder(
-			id,
-			folders.value.find((f) => f.id === id)?.parentId ?? null,
-			name
-		);
-	const moveFolder = (id: string, parentId: string | null) =>
-		updateFolder(
-			id,
-			parentId,
-			folders.value.find((f) => f.id === id)?.name ?? ''
-		);
-
+	/// Deletes an old personal folder, for `lib/convertFolders`.
 	async function deleteFolder(id: string) {
 		const folder = folders.value.find((f) => f.id === id);
 		if (!folder) throw new Error('FOLDER_NOT_FOUND');
@@ -2931,9 +2888,6 @@ export const useItemsStore = defineStore('items', () => {
 		placeUnplaced,
 		placeOf,
 		isGone,
-		createFolder,
-		renameFolder,
-		moveFolder,
 		deleteFolder,
 		clear,
 		unlockCheck,

@@ -91,7 +91,7 @@ const sync = async (page: Page) =>
 const vaultButton = (page: Page) =>
 	page.getByTestId(`group-${orgId}`).getByRole('button', { name: VAULT });
 const collectionButton = (page: Page, scope: string, name: string) =>
-	page.getByTestId(`collections-${scope}`).getByRole('button', { name });
+	page.getByTestId(`collections-${scope}`).getByRole('treeitem', { name });
 const assign = (page: Page, name: string) =>
 	page.getByTestId('item-collections').getByRole('button', { name });
 
@@ -234,7 +234,7 @@ test('a personal collection holds items of the private vault and of the org vaul
 	await shot(b, 'collection-personal');
 	// The personal collection is B's alone.
 	await begin(c);
-	await expect(c.getByRole('button', { name: MIX })).toHaveCount(0);
+	await expect(c.getByRole('treeitem', { name: MIX })).toHaveCount(0);
 });
 
 test('with exports blocked, a member cannot pick the org vault and the CSV holds only own items', async () => {

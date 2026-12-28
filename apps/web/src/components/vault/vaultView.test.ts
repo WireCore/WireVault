@@ -84,6 +84,9 @@ function put(
 	return id;
 }
 
+const place = (id: string, folderId: string) =>
+	useItemsStore().orgMetas.set(id, { collections: [], folderId });
+
 async function mountVault(url = '/', locale = 'en', host?: AppHost) {
 	const stub = { template: '<div />' };
 	const router = createRouter({
@@ -189,13 +192,8 @@ test('search is case- and accent-insensitive and never matches concealed values'
 		]),
 		{ meta: { tags: ['Work'] } }
 	);
-	items.folders.push({
-		id: 'f1',
-		parentId: null,
-		name: 'Ärger',
-		revision: 1,
-	});
-	put(item('note', 'Plain'), { meta: { folderId: 'f1' } });
+	items.vaults[0].folders = [{ id: 'f1', parentId: null, name: 'Ärger' }];
+	place(put(item('note', 'Plain')), 'f1');
 	const { wrapper } = await mountVault();
 	expect(titles(wrapper)).toHaveLength(4);
 
@@ -245,7 +243,7 @@ test('sort by name, modified, created and last used', async () => {
 });
 
 test('an action the sidebar chose on another page runs once the vault opens', async () => {
-	useNavStore().request({ kind: 'folder', action: 'new' });
+	useNavStore().request({ kind: 'folder', action: 'new', vaultId: 'v1' });
 	await mountVault();
 	expect(document.body.querySelector('[data-testid=folder-name]')).not.toBe(
 		null
@@ -255,16 +253,22 @@ test('an action the sidebar chose on another page runs once the vault opens', as
 
 test('folder filter includes items of subfolders', async () => {
 	const items = useItemsStore();
-	items.folders.push(
-		{ id: 'top', parentId: null, name: 'Top', revision: 1 },
-		{ id: 'sub', parentId: 'top', name: 'Sub', revision: 1 },
-		{ id: 'other', parentId: null, name: 'Other', revision: 1 }
-	);
-	put(item('note', 'In top'), { meta: { folderId: 'top' } });
-	put(item('note', 'In sub'), { meta: { folderId: 'sub' } });
-	put(item('note', 'In other'), { meta: { folderId: 'other' } });
+	items.vaults[0].folders = [
+		{ id: 'top', parentId: null, name: 'Top' },
+		{ id: 'sub', parentId: 'top', name: 'Sub' },
+		{ id: 'other', parentId: null, name: 'Other' },
+	];
+	place(put(item('note', 'In top')), 'top');
+	place(put(item('note', 'In sub')), 'sub');
+	place(put(item('note', 'In other')), 'other');
 	put(item('note', 'Nowhere'));
+	// The same folder id in another vault is another folder.
+	items.vaults.push({ ...items.vaults[0], id: 'v2', name: 'Copy' });
+	const twin = put(item('note', 'In the copy'));
+	items.items.get(twin)!.vaultId = 'v2';
+	place(twin, 'top');
 	const { wrapper } = await mountVault();
+	await wrapper.get('[data-testid=vault-open-v1]').trigger('click');
 	// The tree's own selection, as the keyboard does it (Enter on the node).
 	const node = wrapper
 		.findAll('[data-part=branch-control]')
@@ -273,6 +277,8 @@ test('folder filter includes items of subfolders', async () => {
 	await node.trigger('keydown', { key: 'Enter' });
 	await flushPromises();
 	expect(titles(wrapper).sort()).toEqual(['In sub', 'In top']);
+	// Where the list is, above it.
+	expect(wrapper.get('[data-testid=vault-info]').text()).toBe('Private');
 });
 
 test('concealed field is hidden until revealed; copy sets lastUsedAt via meta', async () => {

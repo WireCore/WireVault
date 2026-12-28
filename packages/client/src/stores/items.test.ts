@@ -77,7 +77,6 @@ const api = vi.hoisted(() => ({
 	moveItem: vi.fn(),
 	purgeItem: vi.fn(),
 	putMeta: vi.fn(),
-	createFolder: vi.fn(),
 	itemHistory: vi.fn(),
 	createGrant: vi.fn(),
 	updateVault: vi.fn(),
@@ -547,7 +546,7 @@ test('history returns nothing decrypted when the vault locks while it loads', as
 	expect(crypto.openItem).not.toHaveBeenCalled();
 });
 
-test('metadata and folder names are capped before anything is sent', async () => {
+test('metadata is capped before anything is sent', async () => {
 	const items = useItemsStore();
 	await items.load();
 	await expect(
@@ -556,11 +555,7 @@ test('metadata and folder names are capped before anything is sent', async () =>
 	await expect(
 		items.setMeta('a', { tags: ['x'.repeat(65)] })
 	).rejects.toThrow('META_TOO_LARGE');
-	await expect(items.createFolder('x'.repeat(201))).rejects.toThrow(
-		'FOLDER_NAME_TOO_LONG'
-	);
 	expect(api.putMeta).not.toHaveBeenCalled();
-	expect(api.createFolder).not.toHaveBeenCalled();
 
 	api.putMeta.mockResolvedValue({ revision: 1 });
 	await items.setMeta('a', { favorite: true });
@@ -621,7 +616,7 @@ test('a lock while a write is in flight keeps the store empty and frees new hand
 		.value) as number;
 	expect(crypto.releaseKey).toHaveBeenCalledWith(itemKey);
 
-	// update, trash, meta, folder
+	// update, trash, meta
 	await items.load();
 	const mine = items.items.get('a')!;
 	const updated = gate<{ revision: number }>();
@@ -651,16 +646,6 @@ test('a lock while a write is in flight keeps the store empty and frees new hand
 	meta.resolve({ revision: 1 });
 	await tagging;
 	expect(items.metas.size).toBe(0);
-
-	await items.load();
-	const folder = gate<{ revision: number }>();
-	api.createFolder.mockReturnValue(folder.promise);
-	const making = items.createFolder('F');
-	await vi.waitFor(() => expect(api.createFolder).toHaveBeenCalled());
-	items.clear();
-	folder.resolve({ revision: 1 });
-	await making;
-	expect(items.folders).toEqual([]);
 });
 
 test('a vault name that does not open falls back to a placeholder and keeps the key', async () => {

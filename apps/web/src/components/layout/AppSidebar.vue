@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed } from 'vue';
+	import { computed, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		RouterLink,
@@ -11,6 +11,7 @@
 		Copy,
 		ArrowLeftRight,
 		Building2,
+		ChevronRight,
 		Folder as FolderIcon,
 		KeyRound,
 		Layers,
@@ -31,14 +32,13 @@
 		Button,
 		IconButton,
 		SidebarNav,
-		Tree,
 		type SidebarNavItem,
-		type TreeNode,
 	} from '@wirecore/wirelayer-vue';
 	import WvLogo from '@wirevault/ui/Logo.vue';
 	import type { VaultInfo } from '@wirevault/client/stores/items';
 	import type { OrgInfo } from '@wirevault/client/stores/orgs';
-	import type { Filter } from '../vault/model';
+	import { pathOf } from '@wirevault/client/lib/tree';
+	import { canWrite, countIn, type Filter } from '../vault/model';
 	import RotationStatus from '../vault/RotationStatus.vue';
 	import { DRAG_TYPE, droppedIds } from '../vault/selection';
 	import {
@@ -51,7 +51,8 @@
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 	import { useSessionStore } from '@wirevault/client/stores/session';
 	import InfoButton from './InfoButton.vue';
-	import { useNavAct, useNavStore } from './nav';
+	import { useNavAct, useNavStore, type NavAction } from './nav';
+	import SidebarTree from './SidebarTree.vue';
 
 	const { t } = useI18n();
 	const route = useRoute();
@@ -74,7 +75,6 @@
 	const admin = computed(
 		() => session.user?.instanceRole === 'admin' && !session.wirecloud
 	);
-	const folders = computed(() => items.folders);
 	const vaults = computed(() => items.vaults);
 	const orgs = computed(() =>
 		orgStore.orgs.filter((o) => !orgStore.locked.includes(o.id))
@@ -176,17 +176,27 @@
 		return route.path === path || route.path.startsWith(`${path}/`);
 	}
 
-	const nodes = computed(() => {
-		const build = (parent: string | null): TreeNode[] =>
-			folders.value
-				.filter((f) => f.parentId === parent)
-				.sort((a, b) => a.name.localeCompare(b.name))
-				.map((f) => ({
-					id: f.id,
-					label: f.name,
-					children: build(f.id),
-				}));
-		return build(null);
+	// What the list shows per vault and folder, in one go: never per row.
+	const live = computed(() =>
+		[...items.items.values()].filter((e) => !e.deletedAt)
+	);
+	const counts = computed(() => {
+		const places = new Map<string, string[][]>();
+		for (const { id, vaultId } of live.value) {
+			const folderId = items.orgMetas.get(id)?.folderId;
+			const list = places.get(vaultId) ?? [];
+			list.push(folderId ? [folderId] : []);
+			places.set(vaultId, list);
+		}
+		return new Map(
+			vaults.value.map((v) => {
+				const placed = places.get(v.id) ?? [];
+				return [
+					v.id,
+					{ all: placed.length, folders: countIn(v.folders, placed) },
+				];
+			})
+		);
 	});
 
 	// Readable vaults (the store holds no others): private first, then per org.
@@ -236,29 +246,84 @@
 		]
 			.map((g) => ({
 				...g,
-				entries: data.collections(g.scope),
+				nodes: data.collectionNodes(g.scope),
 				canEdit: g.ready && data.canEdit(g.scope),
 			}))
-			.filter((g) => g.entries.length || g.canEdit)
+			.filter((g) => g.nodes.length || g.canEdit)
+			.map((g) => ({
+				...g,
+				counts: countIn(
+					g.nodes,
+					live.value.map(
+						({ id }) =>
+							(g.id === 'user'
+								? items.metas
+								: items.orgMetas
+							).get(id)?.collections ?? []
+					)
+				),
+				// Its entries can be assigned: own ones always, an org's with
+				// write right on one of its vaults (the bulk bar checks each).
+				droppable:
+					g.id === 'user' ||
+					vaults.value.some(
+						(v) => v.orgId === g.id && canWrite(vaults.value, v.id)
+					),
+			}))
 	);
-	const isCollection = (id: string) =>
-		filter.value.kind === 'collection' && filter.value.id === id;
 
-	// Entries of the list dragged onto a folder or a vault (the bulk bar
-	// skips what the vault does not take).
-	function over(event: DragEvent) {
-		if (!event.dataTransfer?.types.includes(DRAG_TYPE)) return;
+	// The chosen node is in view: what lies above it opens.
+	const above = computed(() => {
+		const f = filter.value;
+		const parents = (nodes: Parameters<typeof pathOf>[1], id: string) =>
+			pathOf(id, nodes)
+				.slice(0, -1)
+				.map((n) => n.id);
+		if (f.kind === 'folder') {
+			const v = vaults.value.find((x) => x.id === f.vaultId);
+			return { tree: f.vaultId, ids: parents(v?.folders ?? [], f.value) };
+		}
+		return f.kind === 'collection'
+			? {
+					tree: f.scope.kind === 'org' ? f.scope.orgId : 'user',
+					ids: parents(data.collectionNodes(f.scope), f.id),
+				}
+			: null;
+	});
+	watch(
+		() => JSON.stringify([above.value, filter.value]),
+		() => {
+			if (!above.value) return;
+			nav.reveal(above.value.tree, above.value.ids);
+			if (filter.value.kind === 'folder')
+				nav.reveal('vaults', [above.value.tree]);
+		},
+		{ immediate: true }
+	);
+	const isOpen = (vaultId: string) => !!nav.open.vaults?.includes(vaultId);
+	const toggleVault = (id: string) =>
+		(nav.open.vaults = isOpen(id)
+			? nav.open.vaults.filter((v) => v !== id)
+			: [...(nav.open.vaults ?? []), id]);
+
+	// Entries of the list dragged onto a vault, folder or collection the user
+	// may write to (the bulk bar skips what it does not take).
+	function over(event: DragEvent, allowed: boolean) {
+		if (!allowed || !event.dataTransfer?.types.includes(DRAG_TYPE)) return;
 		event.preventDefault();
 		event.dataTransfer.dropEffect = 'move';
 	}
-	function drop(event: DragEvent, kind: 'folder' | 'vault', id: string) {
-		const ids = droppedIds(event);
+	function drop(
+		event: DragEvent,
+		allowed: boolean,
+		target: Extract<NavAction, { kind: 'drop' }>['target']
+	) {
+		const ids = allowed ? droppedIds(event) : [];
 		if (!ids.length) return;
 		event.preventDefault();
 		// Moving items never waits for another page: only the vault page's
 		// own list can be dropped here.
-		if (onVault.value)
-			nav.request({ kind: 'drop', target: { kind, id }, ids });
+		if (onVault.value) nav.request({ kind: 'drop', target, ids });
 	}
 
 	const pick = (item: SidebarNavItem, event: MouseEvent) => {
@@ -302,11 +367,18 @@
 			</template>
 		</SidebarNav>
 		<section class="flex flex-col gap-0.5">
-			<h2
-				class="flex h-7 items-center px-2.5 pt-2 text-xs font-semibold text-muted"
-			>
-				{{ t('vault.sectionVaults') }}
-			</h2>
+			<div class="flex h-7 items-center gap-1 px-2.5 pt-2">
+				<h2 class="text-xs font-semibold text-muted">
+					{{ t('vault.sectionVaults') }}
+				</h2>
+				<InfoButton
+					:title="
+						t('layout.whatAre', { name: t('vault.sectionFolders') })
+					"
+					:text="t('vault.foldersInfo')"
+					data-testid="folders-info"
+				/>
+			</div>
 			<div
 				v-for="group in groups"
 				:key="group.id"
@@ -343,31 +415,55 @@
 					class="px-2.5"
 				/>
 				<template v-for="v in group.vaults" :key="v.id">
-					<Button
-						size="sm"
-						variant="text"
-						:leading-icon="
-							v.icon ? undefined : group.org ? Vault : Lock
-						"
-						:class="[...row(isVault(v.id)), group.org && 'ps-7']"
-						:title="v.name"
-						:data-testid="`vault-${v.id}`"
-						:aria-pressed="isVault(v.id)"
-						@click="select({ kind: 'vault', value: v.id })"
-						@dragover="over"
-						@drop="drop($event, 'vault', v.id)"
-						><img
-							v-if="v.icon"
-							:src="v.icon"
-							alt=""
-							class="size-5 shrink-0 rounded-[5px] object-cover"
-						/><span class="min-w-0 truncate"
-							>{{ v.name
-							}}<template v-if="!rotating(v) && v.keyStale">
-								({{ t('vault.rotationRecommended') }})</template
-							></span
-						></Button
-					>
+					<div class="relative">
+						<Button
+							size="sm"
+							variant="text"
+							:leading-icon="
+								v.icon ? undefined : group.org ? Vault : Lock
+							"
+							:class="[...row(isVault(v.id)), 'ps-7']"
+							:title="v.name"
+							:data-testid="`vault-${v.id}`"
+							:aria-pressed="isVault(v.id)"
+							@click="select({ kind: 'vault', value: v.id })"
+							@dragover="over($event, canWrite(vaults, v.id))"
+							@drop="
+								drop($event, canWrite(vaults, v.id), {
+									kind: 'vault',
+									id: v.id,
+								})
+							"
+							><img
+								v-if="v.icon"
+								:src="v.icon"
+								alt=""
+								class="size-5 shrink-0 rounded-[5px] object-cover"
+							/><span class="min-w-0 truncate"
+								>{{ v.name
+								}}<template v-if="!rotating(v) && v.keyStale">
+									({{
+										t('vault.rotationRecommended')
+									}})</template
+								></span
+							><span
+								v-if="counts.get(v.id)?.all"
+								class="ms-auto shrink-0 text-xs font-normal text-muted tabular-nums"
+								>{{ counts.get(v.id)?.all }}</span
+							></Button
+						>
+						<IconButton
+							v-if="v.folders.length"
+							size="xs"
+							variant="text"
+							:icon="ChevronRight"
+							:label="t('vault.openFolders', { name: v.name })"
+							class="absolute start-0.5 top-1/2 size-6 -translate-y-1/2 text-muted transition-transform aria-expanded:rotate-90"
+							:data-testid="`vault-open-${v.id}`"
+							:aria-expanded="isOpen(v.id)"
+							@click="toggleVault(v.id)"
+						/>
+					</div>
 					<!-- Its own line under the name: in the truncated name the
 					progress was cut off. -->
 					<RotationStatus
@@ -375,10 +471,38 @@
 						:id="v.id"
 						kind="vault"
 						:rotating="!!v.rotating"
-						:class="[
-							group.org ? 'ps-[3.25rem]' : 'ps-[2.125rem]',
-							'pe-2.5 text-xs text-muted',
-						]"
+						class="ps-[3.25rem] pe-2.5 text-xs text-muted"
+					/>
+					<SidebarTree
+						v-if="v.folders.length && isOpen(v.id)"
+						:tree="v.id"
+						:nodes="v.folders"
+						:label="t('vault.openFolders', { name: v.name })"
+						:icon="FolderIcon"
+						kind="folder"
+						class="[--inset:24px]"
+						:counts="counts.get(v.id)!.folders"
+						:selected="
+							filter.kind === 'folder' && filter.vaultId === v.id
+								? filter.value
+								: undefined
+						"
+						@select="
+							select({
+								kind: 'folder',
+								vaultId: v.id,
+								value: $event,
+							})
+						"
+						@over="over($event, canWrite(vaults, v.id))"
+						@drop="
+							(event, id) =>
+								drop(event, canWrite(vaults, v.id), {
+									kind: 'folder',
+									vaultId: v.id,
+									id,
+								})
+						"
 					/>
 				</template>
 				<!-- As the server allows it: any member with a membership key,
@@ -452,128 +576,51 @@
 				<h3 class="truncate px-2.5 pt-1 text-sm" :title="group.name">
 					{{ group.name }}
 				</h3>
-				<Button
-					v-for="c in group.entries"
-					:key="c.id"
-					size="sm"
-					variant="text"
-					:leading-icon="Library"
-					:class="row(isCollection(c.id))"
-					:title="c.def.name"
-					:data-testid="`collection-${c.id}`"
-					:aria-pressed="isCollection(c.id)"
-					@click="
+				<SidebarTree
+					v-if="group.nodes.length"
+					:tree="group.id"
+					:nodes="group.nodes"
+					:label="group.name"
+					:icon="Library"
+					kind="collection"
+					class="[--inset:4px]"
+					:counts="group.counts"
+					:selected="
+						filter.kind === 'collection' ? filter.id : undefined
+					"
+					@select="
 						select({
 							kind: 'collection',
 							scope: group.scope,
-							id: c.id,
+							id: $event,
 						})
 					"
-					><span class="min-w-0 truncate">{{
-						c.def.name
-					}}</span></Button
-				>
-				<div v-if="group.canEdit" class="flex flex-wrap gap-1 px-1">
-					<Button
-						size="sm"
-						variant="text"
-						:leading-icon="Plus"
-						class="text-muted"
-						:data-testid="`collection-new-${group.id}`"
-						@click="
-							act({
+					@over="over($event, group.droppable)"
+					@drop="
+						(event, id) =>
+							drop(event, group.droppable, {
 								kind: 'collection',
-								action: 'new',
-								scope: group.scope,
+								id,
 							})
-						"
-						>{{ t('collections.new') }}</Button
-					>
-					<template
-						v-if="group.entries.some((c) => isCollection(c.id))"
-					>
-						<Button
-							v-for="action in ['rename', 'delete'] as const"
-							:key="action"
-							size="sm"
-							variant="text"
-							:data-testid="`collection-${action}`"
-							@click="
-								act({
-									kind: 'collection',
-									action,
-									scope: group.scope,
-								})
-							"
-							>{{ t(`collections.${action}`) }}</Button
-						>
-					</template>
-				</div>
-			</div>
-		</section>
-		<section class="flex flex-col gap-0.5">
-			<div class="flex h-7 items-center justify-between pt-2 ps-2.5">
-				<div class="flex items-center gap-1">
-					<h2 class="text-xs font-semibold text-muted">
-						{{ t('vault.sectionFolders') }}
-					</h2>
-					<InfoButton
-						:title="
-							t('layout.whatAre', {
-								name: t('vault.sectionFolders'),
-							})
-						"
-						:text="t('vault.foldersInfo')"
-						data-testid="folders-info"
-					/>
-				</div>
-				<IconButton
-					size="xs"
-					variant="text"
-					:icon="Plus"
-					:label="t('organize.newFolder')"
-					data-testid="folder-new"
-					@click="act({ kind: 'folder', action: 'new' })"
+					"
 				/>
-			</div>
-			<div
-				v-if="filter.kind === 'folder'"
-				class="flex flex-wrap gap-1 px-1"
-			>
 				<Button
-					v-for="action in ['rename', 'move', 'delete'] as const"
-					:key="action"
+					v-if="group.canEdit"
 					size="sm"
 					variant="text"
-					:data-testid="`folder-${action}`"
-					@click="act({ kind: 'folder', action })"
-					>{{ t(`organize.${action}Folder`) }}</Button
+					:leading-icon="Plus"
+					:class="[...row(false), 'ps-7 text-muted']"
+					:data-testid="`collection-new-${group.id}`"
+					@click="
+						act({
+							kind: 'collection',
+							action: 'new',
+							scope: group.scope,
+						})
+					"
+					>{{ t('collections.new') }}</Button
 				>
 			</div>
-			<Tree
-				v-if="nodes.length"
-				:items="nodes"
-				:aria-label="t('vault.sectionFolders')"
-				:selected-value="filter.kind === 'folder' ? [filter.value] : []"
-				@update:selected-value="
-					(ids: string[]) =>
-						ids[0] && select({ kind: 'folder', value: ids[0] })
-				"
-			>
-				<template #node="{ node }">
-					<span
-						:data-testid="`folder-drop-${node.id}`"
-						class="flex min-w-0 items-center gap-2"
-						:title="node.label"
-						@dragover="over"
-						@drop="drop($event, 'folder', node.id)"
-						><FolderIcon
-							class="size-4 shrink-0 text-muted"
-							aria-hidden="true"
-						/><span class="truncate">{{ node.label }}</span></span
-					>
-				</template>
-			</Tree>
 		</section>
 		<SidebarNav
 			class="mt-auto border-t border-line pt-2"

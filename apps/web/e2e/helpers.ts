@@ -494,6 +494,27 @@ export async function vaultMenu(page: Page, value: string) {
 	await expect(menu).toBeVisible();
 	return menu.locator(`[data-value="${value}"]`);
 }
+// The private vault in the sidebar and the button that opens its folders.
+export const privateVault = (page: Page) =>
+	page.getByTestId('group-private').getByRole('button').first();
+export const openFolders = (page: Page) =>
+	page
+		.getByTestId(/^vault-open-/)
+		.first()
+		.click();
+// A folder or collection of the sidebar's trees.
+export const treeNode = (page: Page, name: string) =>
+	page
+		.getByRole('tree')
+		.locator('[data-testid^="folder-"], [data-testid^="collection-"]')
+		.filter({ has: page.getByText(name, { exact: true }) });
+// A new folder in the open vault or folder.
+export async function newFolder(page: Page, name: string) {
+	await (await vaultMenu(page, 'level.new')).click();
+	await page.getByTestId('folder-name').fill(name);
+	await page.getByTestId('folder-submit').click();
+	await expect(treeNode(page, name)).toBeVisible();
+}
 // Whether the open vault can be shared, by its menu.
 export async function expectShareable(page: Page, shareable: boolean) {
 	await expect(await vaultMenu(page, 'share')).toHaveCount(shareable ? 1 : 0);

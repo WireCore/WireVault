@@ -137,6 +137,10 @@ test('a group shows its items, keeps the newest by default and previews what the
 		lastUsedAt: null,
 		collections: [],
 	});
+	useItemsStore().vaults[0].folders = [
+		{ id: 'f1', parentId: null, name: 'Post' },
+	];
+	useItemsStore().orgMetas.set('old', { collections: [], folderId: 'f1' });
 	await mountView();
 	expect(qa('[data-testid=duplicate-group]')).toHaveLength(1);
 	expect(
@@ -159,7 +163,7 @@ test('a group shows its items, keeps the newest by default and previews what the
 	]);
 	// What stays only on the trashed item is named.
 	expect(q('[data-testid=duplicate-stays]')!.textContent).toContain(
-		'“Mail”: title, attachments, tags'
+		'“Mail”: title, attachments, tags, folder'
 	);
 	expect(preview).toContain('From “Mail”');
 });

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { ref, watch } from 'vue';
+	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
 		Alert,
@@ -7,7 +7,9 @@
 		Dialog,
 		DialogContent,
 		Input,
+		NativeSelect,
 	} from '@wirecore/wirelayer-vue';
+	import { pathOf, pathOptions, subtree } from '@wirevault/client/lib/tree';
 	import {
 		useDataStore,
 		type CollectionDef,
@@ -15,27 +17,51 @@
 		type DataScope,
 	} from '@wirevault/client/stores/data';
 	import { useErrorText } from '@wirevault/ui/errorText';
+	import { useNavStore } from '../layout/nav';
 
 	const props = defineProps<{
-		mode: 'new' | 'rename' | 'delete';
+		mode: 'new' | 'rename' | 'move' | 'delete';
 		scope: DataScope;
-		// The collection to rename or delete.
+		// The collection to rename, move or delete.
 		collection?: DataEntry<CollectionDef>;
+		// Where a new one goes.
+		parentId?: string;
 	}>();
 	const open = defineModel<boolean>('open', { required: true });
 	const { t } = useI18n();
 	const errorText = useErrorText();
 	const data = useDataStore();
+	const nav = useNavStore();
 
 	const name = ref('');
+	const parent = ref('');
 	const error = ref('');
 	const busy = ref(false);
+
+	const nodes = computed(() => data.collectionNodes(props.scope));
+	// Never into itself or one below it.
+	const parents = computed(() =>
+		pathOptions(
+			nodes.value,
+			props.mode === 'move' ? props.collection?.id : undefined
+		)
+	);
+	const below = computed(() =>
+		props.collection
+			? subtree(props.collection.id, nodes.value).size - 1
+			: 0
+	);
 
 	watch(open, (now) => {
 		if (!now) return;
 		error.value = '';
 		name.value =
 			props.mode === 'new' ? '' : (props.collection?.def.name ?? '');
+		// A renamed one stays where it is.
+		parent.value =
+			(props.mode === 'new'
+				? props.parentId
+				: props.collection?.def.parentId) ?? '';
 	});
 
 	async function submit() {
@@ -47,16 +73,19 @@
 					props.scope,
 					props.collection?.id ?? ''
 				);
-			else
+			else {
 				await data.saveCollection(
 					props.scope,
 					props.mode === 'new' ? null : (props.collection?.id ?? ''),
 					name.value.trim(),
-					// A new one at the top level, a renamed one where it is.
-					(props.mode === 'rename' &&
-						props.collection?.def.parentId) ||
-						null
+					parent.value || null
 				);
+				// Shown in the sidebar, wherever it lies now.
+				nav.reveal(
+					props.scope.kind === 'org' ? props.scope.orgId : 'user',
+					pathOf(parent.value, nodes.value).map((n) => n.id)
+				);
+			}
 			open.value = false;
 		} catch (e) {
 			error.value = errorText(e);
@@ -71,9 +100,12 @@
 		<DialogContent :title="t(`collections.${mode}`)">
 			<form class="flex flex-col gap-3" @submit.prevent="submit">
 				<p v-if="mode === 'delete'">
-					{{ t('collections.deleteBody', { name }) }}
+					{{ t('collections.deleteBody', { name, n: below }, below) }}
 				</p>
-				<label v-else class="flex flex-col gap-1">
+				<label
+					v-if="mode === 'new' || mode === 'rename'"
+					class="flex flex-col gap-1"
+				>
 					<span class="text-sm font-medium">{{
 						t('collections.name')
 					}}</span>
@@ -82,6 +114,20 @@
 						data-testid="collection-name"
 						maxlength="100"
 						required
+					/>
+				</label>
+				<label
+					v-if="mode === 'move' || (mode === 'new' && parents.length)"
+					class="flex flex-col gap-1"
+				>
+					<span class="text-sm font-medium">{{
+						t('collections.parent')
+					}}</span>
+					<NativeSelect
+						v-model="parent"
+						data-testid="collection-parent"
+						:items="parents"
+						:placeholder="t('organize.topLevel')"
 					/>
 				</label>
 				<Alert

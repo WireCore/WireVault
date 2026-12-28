@@ -3,7 +3,6 @@ import { resolve } from 'node:path';
 import { text as streamText } from 'node:stream/consumers';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { pathOf, type Node } from '@wirevault/client/lib/tree';
-import { uuidv7 } from '@wirevault/client/lib/uuid';
 import { assertE2eDatabase, dumpAllRows } from './database';
 import {
 	ADMIN,
@@ -24,6 +23,10 @@ import {
 	submitCredentials,
 	test,
 	watchCsp,
+	newFolder,
+	openFolders,
+	privateVault,
+	treeNode,
 } from './helpers';
 
 // Export from one account, import into a fresh one, and the other formats.
@@ -88,14 +91,8 @@ type Items = {
 	vaults: { id: string; orgId: string | null; folders: Node[] }[];
 	items: Map<string, { item: { title: string } }>;
 	placeOf(id: string): string | null;
-	placeItem(id: string, folderId: string): Promise<void>;
-	changeFolders(
-		id: string,
-		change: (folders: Node[]) => Node[]
-	): Promise<void>;
 };
-// The page has no controls for the folders of a vault: they are made and read
-// in the store of the unlocked app.
+// What the unlocked app holds: the paths of all folders at once.
 const itemsStore = (page: Page) =>
 	page.evaluateHandle(() => {
 		const host = document.querySelector('#app') as unknown as {
@@ -107,19 +104,6 @@ const itemsStore = (page: Page) =>
 		};
 		return host.__vue_app__.config.globalProperties.$pinia._s.get('items')!;
 	});
-
-/// Puts the item `itemId` of the private vault into a new folder there.
-async function placeInNewFolder(page: Page, itemId: string, name: string) {
-	const store = await itemsStore(page);
-	await store.evaluate(
-		async (items, { itemId, folder }) => {
-			const { id } = items.vaults.find((v) => !v.orgId)!;
-			await items.changeFolders(id, (list) => [...list, folder]);
-			await items.placeItem(itemId, folder.id);
-		},
-		{ itemId, folder: { id: uuidv7(), parentId: null, name } }
-	);
-}
 
 /// The folder paths of the private vault, and those of the items `title`.
 async function foldersOf(page: Page, title: string) {
@@ -185,7 +169,11 @@ test('encrypted export holds items, trash, history, folder, tag and favorite', a
 	await admin.getByTestId('history').click();
 	await expect(admin.getByTestId('history-version')).toHaveCount(1);
 	await admin.keyboard.press('Escape');
-	await placeInNewFolder(admin, admin.url().split('/').pop()!, FOLDER);
+	await privateVault(admin).click();
+	await newFolder(admin, FOLDER);
+	await row(admin, TITLE).click();
+	await admin.getByTestId('item-folder').selectOption({ label: FOLDER });
+	await expect(admin.getByTestId('item-path')).toHaveText(`Private${FOLDER}`);
 	await admin.getByTestId('item-favorite').click();
 	await admin.getByPlaceholder('Add a tag').fill(TAG);
 	await admin.getByPlaceholder('Add a tag').press('Enter');
@@ -276,10 +264,9 @@ test('import the encrypted export into a fresh account: everything is the same',
 	await expect(guest.getByTestId('history-version')).toHaveCount(1);
 	await guest.keyboard.press('Escape');
 
-	expect(await foldersOf(guest, TITLE)).toEqual({
-		paths: [FOLDER],
-		places: [FOLDER],
-	});
+	await openFolders(guest);
+	await treeNode(guest, FOLDER).click();
+	await expect(row(guest, TITLE)).toBeVisible();
 	await guest.getByRole('button', { name: 'Tags', exact: true }).click();
 	await link(guest, TAG).click();
 	await expect(row(guest, TITLE)).toBeVisible();
@@ -326,6 +313,9 @@ test('import a Bitwarden JSON, the protected one with a wrong and the right pass
 	const { paths, places } = await foldersOf(guest, 'Mail');
 	expect(paths).toContain('Work');
 	expect(places).toContain('Work');
+	// The tree is open since the test before.
+	await treeNode(guest, 'Work').click();
+	await expect(row(guest, 'Mail').first()).toBeVisible();
 	// Three files name it, the vault has it once.
 	expect(new Set(paths).size).toBe(paths.length);
 });
