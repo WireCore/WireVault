@@ -9,6 +9,7 @@ import { appHostKey, createWebHost } from './host';
 import { createClient } from '@wirevault/client';
 import { createWorkerClient } from '@wirevault/client/crypto/workerClient';
 import { authClient } from './lib/authClient';
+import { resume, startHandover } from './lib/handover';
 import { useSessionStore } from '@wirevault/client/stores/session';
 import { useVaultStore } from '@wirevault/client/stores/vault';
 import './style.css';
@@ -47,7 +48,8 @@ createClient({
 const pinia = createPinia();
 // The router watches the vault store while it is created, before the app is.
 setActivePinia(pinia);
-const router = createAppRouter();
+const router = createAppRouter(undefined, resume);
+startHandover();
 
 // Any 401: forget the session and the keys, then sign in again.
 async function expire() {

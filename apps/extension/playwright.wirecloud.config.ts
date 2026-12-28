@@ -11,4 +11,6 @@ export default defineConfig({
 	...wirecloud,
 	testDir: 'e2e-wirecloud',
 	timeout: 120_000,
+	// The extension itself runs in a service worker.
+	use: { ...wirecloud.use, serviceWorkers: 'allow' },
 });

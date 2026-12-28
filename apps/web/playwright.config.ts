@@ -12,7 +12,9 @@ export default defineConfig({
 	// One browser at a time: the machine has little RAM.
 	workers: 1,
 	reporter: 'list',
-	use: { baseURL: 'http://localhost:8080' },
+	// Without the reload's handover (src/lib/handover.ts) every page load starts
+	// locked, as the specs expect; reload.spec.ts turns it on.
+	use: { baseURL: 'http://localhost:8080', serviceWorkers: 'block' },
 	projects: [
 		{ name: 'chromium', use: { browserName: 'chromium' } },
 		{ name: 'firefox', use: { browserName: 'firefox' } },

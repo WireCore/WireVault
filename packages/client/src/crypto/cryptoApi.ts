@@ -142,9 +142,8 @@ export function createCryptoApi(call: Call) {
 			run<RecoveryCodeJs[]>('newRecoveryCodes', handle, userId, keyId),
 		releaseKey: (handle: number) => run<void>('releaseKey', handle),
 		lockAll: () => run<void>('lockAll'),
-		// Requests of the extension's and the desktop app's own workers
-		// (their `extras`), unknown to the web app's: the account key's bytes
-		// behind a new handle, and back.
+		// Requests of the apps' own workers (their `extras`): the account
+		// key's bytes behind a new handle, and back.
 		importKey: (key: Uint8Array) => run<number>('importKey', key),
 		exportKey: (handle: number) => run<Uint8Array>('exportKey', handle),
 		breachQuery: (password: string) =>

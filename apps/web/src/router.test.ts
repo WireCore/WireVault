@@ -28,9 +28,9 @@ function instance(registration: string) {
 	);
 }
 
-async function go(path: string) {
+async function go(path: string, resume?: () => Promise<void>) {
 	setActivePinia(createPinia());
-	const router = createAppRouter(createMemoryHistory());
+	const router = createAppRouter(createMemoryHistory(), resume);
 	await router.push(path);
 	return router.currentRoute.value.path;
 }
@@ -62,6 +62,23 @@ test('router lets a signed-in user in and keeps them off /login', async () => {
 		data: { user: { id: 'u', email: 'a@b.c' } },
 	});
 	expect(await go('/login')).toBe('/unlock');
+});
+
+test('a page load that resumes the vault stays on its address; without a session or keys nothing is resumed', async () => {
+	instance('invite');
+	const resume = vi.fn(() => {
+		useVaultStore().status = 'unlocked';
+		return Promise.resolve();
+	});
+	expect(await go('/generator', resume)).toBe('/login');
+	getSession.mockResolvedValue({
+		data: { user: { id: 'u', email: 'a@b.c' } },
+	});
+	getMyKeys.mockResolvedValueOnce(null);
+	expect(await go('/generator', resume)).toBe('/master-password');
+	expect(resume).not.toHaveBeenCalled();
+	expect(await go('/generator', resume)).toBe('/generator');
+	expect(await go('/generator', () => Promise.resolve())).toBe('/unlock');
 });
 
 test('router keeps a signed-in user with keys on /unlock until unlocked, and without keys on /master-password', async () => {

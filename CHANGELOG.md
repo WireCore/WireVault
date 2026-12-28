@@ -22,6 +22,13 @@ All notable changes to WireVault are documented here. The format follows
   type, which moved there from the sidebar and works within a vault or folder.
 - An organisation in the sidebar can be chosen: it shows the entries of all its
   vaults.
+- The list shows the check boxes on hover, or all of them once an entry is
+  picked. Editing, sharing and deleting a vault moved to its "more" menu, and an
+  entry shows its organisation and vault as links.
+- Reloading the page keeps the vault open. The key passes to the new page
+  through a service worker, in memory only and for at most ten seconds; it is
+  not written to the disk. Locking, signing out and the idle time work as
+  before.
 - The fields of an entry are more compact, and a click anywhere on a row copies
   its value.
 - Changing the type of an entry warns before it discards values the new type

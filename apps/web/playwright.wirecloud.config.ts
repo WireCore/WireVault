@@ -22,7 +22,8 @@ export default defineConfig({
 	testDir: 'e2e-wirecloud',
 	workers: 1,
 	reporter: 'list',
-	use: { baseURL: 'http://localhost:8080' },
+	// As in playwright.config.ts: a reload locks.
+	use: { baseURL: 'http://localhost:8080', serviceWorkers: 'block' },
 	// Named, as `shot()` (e2e/helpers.ts) photographs in Chromium only.
 	projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
 	// Started one after the other: the fake first, then the server that

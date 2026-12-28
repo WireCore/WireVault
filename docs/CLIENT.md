@@ -70,8 +70,8 @@ recovery code 1..8 ▶ Argon2id ─▶ wrap key ─┤  each opens its own copy 
   private key. That makes nine independent ways in: one password wrap and
   eight recovery-code wraps.
 - The server stores the public key and the wraps and cannot open any of them.
-- A page load / process start always begins locked: the private key lives
-  only in memory.
+- A page load / process start begins locked: the private key lives only in
+  memory. The one exception is a reload of the web app, see [Lock](#lock).
 
 ## Formats `wv1`
 
@@ -622,10 +622,27 @@ repeated (new session). Show the new codes once.
 ### Lock
 
 Drop the private key from memory (zeroize) and free every key handle. The web
-app does it on reload, on the Lock button, on idle (default 15 minutes, 1 to
+app does it on the Lock button, on sign-out, on idle (default 15 minutes, 1 to
 240 configurable) and when the tab was hidden longer than that. Lock always
 wins: no decrypted item, draft or dialog stays in the store or the DOM, an open
 editor is dropped without asking about unsaved edits.
+
+**Reload of the web app** (`apps/web/src/lib/handover.ts`,
+`apps/web/public/handover.js`): while the vault is open, the page keeps a copy
+of the account key's bytes outside WASM. When it goes away (`pagehide`), it
+posts them to a service worker of the same origin, which holds them in memory
+for at most 10 seconds and gives them out once. The next page of the same tab
+asks for them with a random name from `sessionStorage`, checks the key against
+the account's public key, proves possession and starts a new idle time.
+
+- The key is never written to storage by the app; only the random name is.
+- A locked or signed-out page hands over nothing.
+- For those 10 seconds the vault can be opened without the master password by
+  reopening the closed tab in the same browser profile, as long as its session
+  is valid. A new tab does not have the name.
+- Without service workers (some private windows, plain `http` other than
+  localhost), or when the browser ends the worker early, the page starts locked.
+- The desktop app and the browser extension do not use it.
 
 ## Two-factor sign-in (1c)
 

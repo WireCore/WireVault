@@ -74,7 +74,7 @@ test('reload locks; unlock with master password works; wrong password shows an e
 	await unlock(page, MASTER_PASSWORD);
 	await expect(page).toHaveURL(/\/$/);
 
-	// The key lives in memory only: a reload forgets it.
+	// Without a service worker a reload forgets the key (reload.spec.ts: with).
 	await page.reload();
 	await expect(page).toHaveURL(/\/unlock$/);
 	await unlock(page, MASTER_PASSWORD);

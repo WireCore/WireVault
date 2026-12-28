@@ -11,7 +11,12 @@ import { useVaultStore } from '@wirevault/client/stores/vault';
 
 const vaultView = () => import('./views/VaultView.vue');
 
-export function createAppRouter(history: RouterHistory = createWebHistory()) {
+/// `resume`: tries to open the locked vault without the master password when
+/// the page has just loaded (lib/handover.ts).
+export function createAppRouter(
+	history: RouterHistory = createWebHistory(),
+	resume?: () => Promise<void>
+) {
 	const router = createRouter({
 		history,
 		routes: [
@@ -234,7 +239,10 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 			return true;
 
 		const vault = useVaultStore();
-		if (!vault.checked) await vault.init();
+		if (!vault.checked) {
+			await vault.init();
+			if (vault.status === 'locked') await resume?.();
+		}
 		// Right after setup the codes must be confirmed first.
 		const target = vault.recoveryCodes.length
 			? 'recovery-codes'
