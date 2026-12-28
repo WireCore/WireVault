@@ -1185,8 +1185,8 @@ test('a place written while a rotation batch of a private vault waits is a confl
 				}
 			);
 			answers = Promise.all([written, batch]);
-			// Time for the batch to read what it can and wait for its lock.
-			await new Promise((resolve) => setTimeout(resolve, 500));
+			// The write holds the vault row the batch needs first.
+			await waitForStatement(tx, 'FROM Vault WHERE id = % FOR UPDATE');
 		},
 		{ timeout: 20_000 }
 	);

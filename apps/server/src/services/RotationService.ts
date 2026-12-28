@@ -15,12 +15,13 @@ import {
 	lockOrg,
 	requireAccess,
 	type Role,
+	type VaultRow,
 } from 'services/VaultService';
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { itemDto } from 'utils/dto';
 import { HttpError, toBase64 } from 'utils/http';
 import { conflict } from 'utils/revision';
-import type { Prisma, Vault } from '../generated/prisma/client';
+import type { Prisma } from '../generated/prisma/client';
 
 type Tx = Prisma.TransactionClient;
 
@@ -71,12 +72,12 @@ const invalid = (detail: string) =>
 	new HttpError(400, ErrorCodes.INVALID_PAYLOAD, detail);
 
 /// The versions of a rotation: the running one, or the next.
-const versions = (v: Vault) =>
+const versions = (v: VaultRow) =>
 	v.rotatingTo === null
 		? { fromVersion: v.keyVersion, toVersion: v.keyVersion + 1 }
 		: { fromVersion: v.rotatingTo - 1, toVersion: v.rotatingTo };
 
-const running = (v: Vault) =>
+const running = (v: VaultRow) =>
 	v.rotatingTo === null
 		? null
 		: { by: v.rotationBy, heartbeatAt: v.rotationHeartbeatAt };
@@ -111,7 +112,7 @@ async function locked<T>(
 	provenKeyId: number,
 	vaultId: string,
 	need: Role,
-	change: (tx: Tx, vault: Vault) => Promise<T>
+	change: (tx: Tx, vault: VaultRow) => Promise<T>
 ) {
 	const { orgId } = await rotatable(userId, vaultId, need);
 	return prisma.$transaction(
@@ -132,7 +133,7 @@ async function locked<T>(
 /// The vault's active grants but those of dormant members and teams and
 /// emergency grants (the owner's client uploads those anew, from the next
 /// key version on).
-async function grantsToRotate(tx: Tx, vault: Vault) {
+async function grantsToRotate(tx: Tx, vault: VaultRow) {
 	const where = {
 		organizationId: vault.ownerOrgId ?? '',
 		dormantAt: { not: null },
@@ -169,7 +170,7 @@ async function grantsToRotate(tx: Tx, vault: Vault) {
 /// wrapped to as usual: its member's own rotation re-wraps the grant. A
 /// dormant member or team gets nothing (`grantsToRotate`): their grants go
 /// with the old version, so a dormant team's stale key never holds it back.
-async function recipientsOf(tx: Tx, vault: Vault) {
+async function recipientsOf(tx: Tx, vault: VaultRow) {
 	const grants = await tx.vaultGrant.findMany({
 		where: await grantsToRotate(tx, vault),
 		orderBy: [{ keyVersion: 'asc' }, { createdAt: 'asc' }],
@@ -239,6 +240,11 @@ export async function info(userId: string, vaultId: string) {
 	const { vault } = await rotatable(userId, vaultId, 'manage');
 	const { fromVersion, toVersion } = versions(vault);
 	const recipients = await recipientsOf(prisma, vault);
+	const tree = await prisma.vault.findUnique({
+		where: { id: vaultId },
+		select: { folders: true, foldersRevision: true },
+	});
+	if (!tree) throw new HttpError(404, ErrorCodes.VAULT_NOT_FOUND);
 	return {
 		fromVersion,
 		toVersion,
@@ -246,8 +252,7 @@ export async function info(userId: string, vaultId: string) {
 		// whether a rotation is due.
 		name: vault.name,
 		icon: vault.icon,
-		folders: vault.folders,
-		foldersRevision: vault.foldersRevision,
+		...tree,
 		keyStale: vault.keyStale,
 		rotating:
 			vault.rotatingTo === null
@@ -311,7 +316,10 @@ export function start(
 		if (!input.name || !input.link || !input.grants) {
 			throw invalid('name, link and grants');
 		}
-		const stored = vault.folders === null ? null : vault.foldersRevision;
+		const hasTree = await tx.vault.count({
+			where: { id: vaultId, folders: { not: null } },
+		});
+		const stored = hasTree ? vault.foldersRevision : null;
 		if ((input.folders?.revision ?? null) !== stored) {
 			throw refused(ErrorCodes.ROTATION_FOLDERS);
 		}
@@ -417,6 +425,7 @@ export function rotateItems(
 			await tx.vault.update({
 				where: { id: vaultId },
 				data: { rotationHeartbeatAt: new Date() },
+				select: { id: true },
 			});
 		}
 		return {
@@ -442,7 +451,7 @@ type StoredItem = {
 async function applyEntry(
 	tx: Tx,
 	userId: string,
-	vault: Vault,
+	vault: VaultRow,
 	e: RotationItem,
 	item: StoredItem,
 	toVersion: number,

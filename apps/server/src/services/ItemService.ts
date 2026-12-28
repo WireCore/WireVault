@@ -153,7 +153,9 @@ export async function grantsFor(
 				},
 			],
 		},
-		include: { item: { include: { vault: true } } },
+		include: {
+			item: { include: { vault: { omit: { folders: true } } } },
+		},
 		orderBy: { createdAt: 'asc' },
 	});
 	// The organisation a member or team grant must belong to.

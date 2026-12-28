@@ -13,7 +13,7 @@ import {
 import { ErrorCodes } from 'utils/ErrorCodes';
 import { HttpError } from 'utils/http';
 import { vaultDto } from 'utils/dto';
-import { assertRevision, conflict } from 'utils/revision';
+import { conflict } from 'utils/revision';
 import {
 	Prisma,
 	type Vault,
@@ -34,12 +34,15 @@ const VIA: Via[] = ['user', 'member', 'team', 'org'];
 
 const notFound = () => new HttpError(404, ErrorCodes.VAULT_NOT_FOUND);
 
+/// A vault without its folder tree, which only a few places need.
+export type VaultRow = Omit<Vault, 'folders'>;
+
 export type Access = {
 	role: string;
 	grant: VaultGrant;
 	via: Via;
 	orgId: string | null;
-	vault: Vault;
+	vault: VaultRow;
 	/// While the vault rotates: the same path's grant to the old version.
 	fromGrant: VaultGrant | null;
 };
@@ -126,7 +129,7 @@ async function reachable(
 				{ granteeType: 'org', granteeId: { in: viaOrg } },
 			],
 		},
-		include: { vault: true },
+		include: { vault: { omit: { folders: true } } },
 	});
 	const usable = grants.filter((g) =>
 		g.granteeType === 'user'
@@ -318,7 +321,15 @@ export async function clearExposure(userId: string, id: string) {
 }
 
 export async function listForUser(userId: string) {
-	const access = await reachable(userId);
+	// One snapshot: a tree always comes with its own revision and key version.
+	const [access, trees] = await prisma.$transaction(async (tx) => {
+		const access = await reachable(userId, undefined, tx);
+		const rows = await tx.vault.findMany({
+			where: { id: { in: access.map((a) => a.vault.id) } },
+			select: { id: true, folders: true },
+		});
+		return [access, new Map(rows.map((v) => [v.id, v.folders]))] as const;
+	});
 	// Granted emergency access: the contact and its owner's name.
 	const ids = access.flatMap((a) => a.grant.emergencyContactId ?? []);
 	const owners = new Map(
@@ -333,12 +344,16 @@ export async function listForUser(userId: string) {
 	);
 	return access.map((a) => {
 		const contactId = a.grant.emergencyContactId;
-		return vaultDto(a.vault, {
-			...a,
-			emergency: contactId
-				? { contactId, ownerName: owners.get(contactId) ?? '' }
-				: null,
-		});
+		const folders = trees.get(a.vault.id) ?? null;
+		return vaultDto(
+			{ ...a.vault, folders },
+			{
+				...a,
+				emergency: contactId
+					? { contactId, ownerName: owners.get(contactId) ?? '' }
+					: null,
+			}
+		);
 	});
 }
 
@@ -647,13 +662,21 @@ export async function putFolders(
 		if (input.keyVersion !== vault.keyVersion) {
 			throw new HttpError(409, ErrorCodes.ROTATION_VERSION);
 		}
-		assertRevision(vault.foldersRevision, expected, {
-			data: vault.folders,
-			revision: vault.foldersRevision,
-		});
+		if (vault.foldersRevision !== expected) {
+			const current = await tx.vault.findUniqueOrThrow({
+				where: { id },
+				select: { folders: true },
+			});
+			throw conflict({
+				data: current.folders,
+				revision: vault.foldersRevision,
+			});
+		}
 		await tx.vault.update({
 			where: { id },
 			data: { folders: input.data, foldersRevision: expected + 1 },
+			// Not the whole row back.
+			select: { id: true },
 		});
 		return { revision: expected + 1 };
 	});

@@ -1,6 +1,6 @@
 import prisma from 'database';
 import { authRequest, record } from 'services/AuditService';
-import { lockOrg, requireAccess } from 'services/VaultService';
+import { lockOrg, requireAccess, type VaultRow } from 'services/VaultService';
 import {
 	assertWritable,
 	notExpired,
@@ -13,7 +13,7 @@ import {
 	notFound as itemNotFound,
 	sharingOrg,
 } from './ItemService';
-import { Prisma, type Vault } from '../generated/prisma/client';
+import { Prisma } from '../generated/prisma/client';
 
 /// Single-item sharing (`ItemGrant`, docs/CLIENT.md "Item grants"): the item
 /// key wrapped for a member or team of the item vault's organisation, or for
@@ -64,7 +64,12 @@ async function managed(userId: string, itemId: string, client: Tx = prisma) {
 /// The locks of a grant change: the org lock for an org vault; the vault
 /// row, then the item row for a private one (a rotation holds the vault row,
 /// a grantee's write the item row). Then `manage` checked again.
-async function lockItem(tx: Tx, userId: string, itemId: string, vault: Vault) {
+async function lockItem(
+	tx: Tx,
+	userId: string,
+	itemId: string,
+	vault: VaultRow
+) {
 	if (vault.ownerOrgId) {
 		await lockOrg(tx, vault.ownerOrgId);
 	} else {
@@ -76,7 +81,7 @@ async function lockItem(tx: Tx, userId: string, itemId: string, vault: Vault) {
 
 /// The key the caller wraps from in this vault: their membership key in an
 /// org vault (409 M-NK without one), their account key otherwise.
-export async function senderOf(client: Tx, userId: string, vault: Vault) {
+export async function senderOf(client: Tx, userId: string, vault: VaultRow) {
 	if (vault.ownerOrgId) {
 		const key = await client.membershipKey.findFirst({
 			where: { orgId: vault.ownerOrgId, userId },
@@ -110,7 +115,7 @@ function assertSender(sender: { type: string; keyId: number }, keyId?: number) {
 async function recipientOf(
 	tx: Tx,
 	userId: string,
-	vault: Vault,
+	vault: VaultRow,
 	type: string,
 	id: string
 ) {
@@ -455,7 +460,7 @@ export async function people(userId: string) {
 /// RO-ORD.
 export async function itemRecipients(
 	client: Tx,
-	vault: Vault,
+	vault: VaultRow,
 	itemIds: string[]
 ) {
 	const result = new Map<string, ItemRecipient[]>();
@@ -551,7 +556,7 @@ export const recipientDto = (r: ItemRecipient) => ({
 export async function replaceGrants(
 	tx: Tx,
 	userId: string,
-	vault: Vault,
+	vault: VaultRow,
 	itemId: string,
 	keyVersion: number,
 	given: RotatedGrant[] = [],

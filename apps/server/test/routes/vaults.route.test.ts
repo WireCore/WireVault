@@ -307,6 +307,7 @@ test('the routes that created and changed a personal folder are gone', async () 
 
 test('sync returns tombstones without data and only the user’s own folders and metas', async () => {
 	grantAs({ role: 'manage', envelope: wrapEnv, vault });
+	prismaMock.vault.findMany.mockResolvedValue([{ id: V, folders: sym }]);
 	prismaMock.item.findMany.mockResolvedValue([
 		{
 			...item,
@@ -343,6 +344,7 @@ test('sync returns tombstones without data and only the user’s own folders and
 	expect(body.items[0]).toMatchObject({ id: I, data: null, itemKey: null });
 	expect(body.items[0].purgedAt).not.toBeNull();
 	expect(body.vaults[0].grant).toEqual({ envelope: wrapEnv, keyVersion: 1 });
+	expect(body.vaults[0].folders).toBe(sym);
 	expect(body.folders[0]).toEqual({
 		id: F,
 		parentId: null,
