@@ -227,7 +227,8 @@ jobs:
                       args: ''
                     - os: windows-latest
                       args: ''
-                    - os: macos-latest
+                    # Intel: the arm64 runners of macos-latest are often at capacity.
+                    - os: macos-26-intel
                       args: --target universal-apple-darwin
         runs-on: ${{ matrix.os }}
         defaults:
@@ -280,8 +281,8 @@ jobs:
 
     # The CLI `wirevault`, unsigned (D24): one binary per platform, attached
     # to the draft as wirevault-<version>-<platform> (.exe on Windows). Linux
-    # on the oldest supported Ubuntu, as the desktop app; macOS x86_64 is
-    # cross-built on the arm64 runner.
+    # on the oldest supported Ubuntu, as the desktop app; macOS arm64 is
+    # cross-built on the Intel runner.
     cli:
         needs: [verify, checks, release]
         if: ${{ !github.event.repository.private }}
@@ -301,10 +302,10 @@ jobs:
                     - os: windows-latest
                       target: x86_64-pc-windows-msvc
                       platform: windows-x86_64
-                    - os: macos-latest
+                    - os: macos-26-intel
                       target: aarch64-apple-darwin
                       platform: macos-arm64
-                    - os: macos-latest
+                    - os: macos-26-intel
                       target: x86_64-apple-darwin
                       platform: macos-x86_64
         defaults:
@@ -327,8 +328,10 @@ jobs:
                   if [ "$RUNNER_OS" = Windows ]; then ext=.exe; fi
                   file="wirevault-$VERSION-$PLATFORM$ext"
                   cp "target/$TARGET/release/wirevault$ext" "$file"
-                  # Not run: Rosetta may be missing on the arm64 runner.
-                  if [ "$PLATFORM" != macos-x86_64 ]; then
+                  # An Intel Mac cannot run arm64; Apple silicon refuses it without a valid signature.
+                  if [ "$PLATFORM" = macos-arm64 ]; then
+                    codesign --verify --verbose "$file"
+                  else
                     got=$("./$file" --version)
                     if [ "$got" != "wirevault $VERSION" ]; then echo "::error::$file says '$got'"; exit 1; fi
                   fi

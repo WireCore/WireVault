@@ -472,7 +472,8 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                os: [windows-latest, macos-latest]
+                # Intel: the arm64 runners of macos-latest are often at capacity.
+                os: [windows-latest, macos-26-intel]
         runs-on: ${{ matrix.os }}
         defaults:
             run:

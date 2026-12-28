@@ -109,9 +109,9 @@ and the `wirevault` binaries belong to every release, with the same version
 after the CI checks and the draft release, and attaches them to the draft:
 `wirevault-X.Y.Z-linux-x86_64` (Ubuntu 22.04, so glibc 2.35 and newer),
 `-linux-arm64` (the `ubuntu-22.04-arm` runner), `-windows-x86_64.exe`,
-`-macos-arm64` and `-macos-x86_64` (cross-built on the arm64 runner). Each
-binary but the macOS x86_64 one must print `wirevault X.Y.Z` before it is
-attached. `publish` waits for all five, downloads them from the draft and
+`-macos-arm64` (cross-built on the Intel runner) and `-macos-x86_64`. Each
+binary must print `wirevault X.Y.Z` before it is attached, but for the macOS
+arm64 one, which cannot run there: only its signature is checked. `publish` waits for all five, downloads them from the draft and
 attaches `SHA256SUMS` (one `sha256sum` line per binary); users check a
 download with `sha256sum -c --ignore-missing SHA256SUMS`. None of this has
 run yet (not tested).
@@ -361,7 +361,7 @@ This writes `secrets/wirevault-updater.key` (private) and
 ### Release build (`release.yml`)
 
 The `desktop` job runs on `ubuntu-22.04`, `windows-latest` and
-`macos-latest` (`--target universal-apple-darwin`), each in the environment
+`macos-26-intel` (`--target universal-apple-darwin`), each in the environment
 `release`:
 
 1. `node scripts/updater.mjs config apps/desktop/updater.json` writes the
@@ -505,8 +505,8 @@ release. The sections below hold the details.
       shards), `e2e-extension` and `e2e-wirecloud`. They only ran locally,
       replayed step by step.
 - [ ] CLI jobs that never ran: the `ubuntu-22.04-arm` runner, the macOS
-      build of the CLI (`aws-lc-sys`, and the `x86_64-apple-darwin` cross
-      build on the arm64 runner), the Windows CI (`cli-windows`) with the
+      build of the CLI (`aws-lc-sys`, and the `aarch64-apple-darwin` cross
+      build on the Intel runner), the Windows CI (`cli-windows`) with the
       toolchain 1.96.0 of `rust-toolchain.toml`, and the `cli-image` jobs
       of `ci.yml` and `release.yml` (arm64 under QEMU).
 - [ ] A full Windows `cargo check` of the CLI: the `cfg(windows)` calls in
@@ -563,6 +563,8 @@ On the release candidate, with a test account on a test server.
 [CLI](#cli-hand-test-windows-macos-linux-keyrings) hand tests, never run):
 
 - [ ] The whole desktop hand test for macOS.
+- [ ] CLI: `wirevault --version` of the `macos-arm64` binary on an Apple
+      silicon Mac (the release job cannot run it).
 - [ ] CLI: `login` and `logout` with the macOS keychain; the binary after
       removing the quarantine flag; `read` in the desktop mode.
 - [ ] The desktop notification of the vault health reminder.
