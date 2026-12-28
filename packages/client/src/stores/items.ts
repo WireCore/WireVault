@@ -314,6 +314,8 @@ export const useItemsStore = defineStore('items', () => {
 	const locked = ref<LockedVault[]>([]);
 	const folders = ref<Folder[]>([]);
 	const metas = ref(new Map<string, Meta>());
+	// Some own folder or meta does not open here (locked, or broken).
+	const sortingUnreadable = ref(false);
 	const orgMetas = ref(new Map<string, OrgMeta>());
 	// By item id, oldest first; only items that have any.
 	const attachments = ref(new Map<string, Attachment[]>());
@@ -370,6 +372,7 @@ export const useItemsStore = defineStore('items', () => {
 		goneRecords = new Set();
 		folders.value = [];
 		metas.value = new Map();
+		sortingUnreadable.value = false;
 		orgMetas.value = new Map();
 		attachments.value = new Map();
 		shared.value = new Map();
@@ -862,6 +865,7 @@ export const useItemsStore = defineStore('items', () => {
 			),
 			folders: [] as Folder[],
 			metas: new Map<string, Meta>(),
+			sortingUnreadable: false,
 			orgMetas: new Map<string, OrgMeta>(),
 			attachments: new Map<string, Attachment[]>(),
 			shared: new Map<string, SharedInfo>(),
@@ -1090,6 +1094,7 @@ export const useItemsStore = defineStore('items', () => {
 						});
 					} catch {
 						// A folder that does not open is left out.
+						next.sortingUnreadable = true;
 					}
 				})
 		);
@@ -1111,6 +1116,7 @@ export const useItemsStore = defineStore('items', () => {
 						)
 					);
 				} catch {
+					next.sortingUnreadable = true;
 					// Unreadable metadata counts as none; a locked one must
 					// not be overwritten before it is restored.
 					if (sealed) next.lockedMetas.add(m.itemId);
@@ -1286,6 +1292,7 @@ export const useItemsStore = defineStore('items', () => {
 		goneRecords = next.goneRecords;
 		folders.value = next.folders;
 		metas.value = next.metas;
+		sortingUnreadable.value = next.sortingUnreadable;
 		orgMetas.value = next.orgMetas;
 		attachments.value = next.attachments;
 		shared.value = next.shared;
@@ -1948,6 +1955,9 @@ export const useItemsStore = defineStore('items', () => {
 			);
 		});
 
+	/// Whether record `id` was deleted for good: the id can never be used again.
+	const isGone = (id: string) => goneRecords.has(id);
+
 	// `patch` as a function: computed from the stored state, also after a 409.
 	type MetaPatch = Partial<Meta> | ((base: Meta) => Partial<Meta>);
 
@@ -2015,9 +2025,11 @@ export const useItemsStore = defineStore('items', () => {
 
 	/// The org meta of item `id`, changed by `change` from the stored one,
 	/// sealed under the item key (the server checks the write right).
+	/// `merge` false: one changed elsewhere meanwhile stays (409 S-CF).
 	async function putOrgMetaNow(
 		id: string,
-		change: (base: OrgMeta) => Partial<OrgMeta>
+		change: (base: OrgMeta) => Partial<OrgMeta>,
+		merge = true
 	) {
 		const { vaultId } = current(id);
 		const orgId = vaults.value.find((v) => v.id === vaultId)?.orgId ?? null;
@@ -2056,7 +2068,7 @@ export const useItemsStore = defineStore('items', () => {
 				orgMetaRevisions.get(id) ?? 0
 			);
 		} catch (error) {
-			if (errorCode(error) !== 'S-CF') throw error;
+			if (!merge || errorCode(error) !== 'S-CF') throw error;
 			// Changed elsewhere: apply the change on top of the stored state.
 			const row = (
 				(error as ApiError).body as {
@@ -2108,6 +2120,15 @@ export const useItemsStore = defineStore('items', () => {
 		if (shared.value.has(id)) throw new Error('ITEM_NOT_FOUND');
 		return organize(() => putOrgMetaNow(id, () => ({ folderId })));
 	}
+
+	/// For `lib/convertFolders`: as `placeItem`, but an item that has a place
+	/// by now, or whose org meta or key changed since the last load, stays as
+	/// it is (409 S-CF, RO-VER).
+	const placeUnplaced = (id: string, folderId: string) =>
+		queued(async () => {
+			if (!placeOf(id))
+				await putOrgMetaNow(id, () => ({ folderId }), false);
+		}).catch(onlineOnly);
 
 	const folderIds = computed(
 		() =>
@@ -2877,6 +2898,7 @@ export const useItemsStore = defineStore('items', () => {
 		locked,
 		folders,
 		metas,
+		sortingUnreadable,
 		orgMetas,
 		attachments,
 		shared,
@@ -2900,7 +2922,9 @@ export const useItemsStore = defineStore('items', () => {
 		setCollection,
 		changeFolders,
 		placeItem,
+		placeUnplaced,
 		placeOf,
+		isGone,
 		createFolder,
 		renameFolder,
 		moveFolder,

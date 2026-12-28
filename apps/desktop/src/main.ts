@@ -2,6 +2,7 @@ import { registerLocale } from '@wirecore/wirelayer-vue';
 import { de } from '@wirecore/wirelayer-vue/locales/de';
 import { fetch } from '@tauri-apps/plugin-http';
 import { createWorkerClient } from '@wirevault/client/crypto/workerClient';
+import { startFolderConversion } from '@wirevault/client/lib/convertFolders';
 import CryptoWorker from './crypto.worker.ts?worker';
 import ImportWorker from '@web/crypto/import.worker.ts?worker';
 import { startAgent } from './agent/agentStore';
@@ -38,6 +39,7 @@ void restore().finally(() => {
 	startTrayTexts();
 	startAutoLock();
 	startReminders();
+	startFolderConversion();
 	void startAgent();
 	void startIpc();
 	void startBiometric();

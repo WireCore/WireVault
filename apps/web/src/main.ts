@@ -8,6 +8,7 @@ import { createAppRouter } from './router';
 import { appHostKey, createWebHost } from './host';
 import { createClient } from '@wirevault/client';
 import { createWorkerClient } from '@wirevault/client/crypto/workerClient';
+import { startFolderConversion } from '@wirevault/client/lib/convertFolders';
 import { authClient } from './lib/authClient';
 import { resume, startHandover } from './lib/handover';
 import { useSessionStore } from '@wirevault/client/stores/session';
@@ -50,6 +51,7 @@ const pinia = createPinia();
 setActivePinia(pinia);
 const router = createAppRouter(undefined, resume);
 startHandover();
+startFolderConversion();
 
 // Any 401: forget the session and the keys, then sign in again.
 async function expire() {
