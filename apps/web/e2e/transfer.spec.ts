@@ -267,10 +267,12 @@ test('import the encrypted export into a fresh account: everything is the same',
 	await openFolders(guest);
 	await treeNode(guest, FOLDER).click();
 	await expect(row(guest, TITLE)).toBeVisible();
-	await guest.getByRole('button', { name: 'Tags', exact: true }).click();
-	await link(guest, TAG).click();
-	await expect(row(guest, TITLE)).toBeVisible();
 	await link(guest, 'All items').click();
+	await guest.getByTestId('filter-type').click();
+	await guest.getByRole('button', { name: TAG, exact: true }).click();
+	await guest.keyboard.press('Escape');
+	await expect(row(guest, TITLE)).toBeVisible();
+	await guest.getByTestId('filter-tag-clear').click();
 	await link(guest, 'Trash').click();
 	await expect(row(guest, TRASHED)).toBeVisible();
 	await link(guest, 'All items').click();

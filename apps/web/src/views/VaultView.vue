@@ -23,7 +23,9 @@
 		ListChecks,
 		ListFilter,
 		Pencil,
+		Plus,
 		Search,
+		Tag,
 		Trash2,
 		Users,
 		Vault,
@@ -36,6 +38,9 @@
 		IconButton,
 		Input,
 		Menu,
+		Popover,
+		PopoverContent,
+		PopoverTrigger,
 		Tooltip,
 		confirm,
 		type MenuEntry,
@@ -53,6 +58,7 @@
 	import MembershipRecovery from '../components/org/MembershipRecovery.vue';
 	import RotationStatus from '../components/vault/RotationStatus.vue';
 	import ShareDialog from '../components/vault/ShareDialog.vue';
+	import { typeIcon } from '../components/vault/typeIcons';
 	import TypeChooser from '../components/vault/TypeChooser.vue';
 	import VaultDialog from '../components/vault/VaultDialog.vue';
 	import WireCloudNotices from '../components/vault/WireCloudNotices.vue';
@@ -95,6 +101,8 @@
 	const sort = ref<Sort>('name');
 	// Only items of this type, within the filter; empty: every type.
 	const type = ref('');
+	// And only with this tag; empty: any.
+	const tag = ref('');
 	const errorText = useErrorText();
 	const error = ref(false);
 	// A failed folder or trash action.
@@ -256,8 +264,17 @@
 			items.orgMetas,
 			items.shared,
 			items.vaults,
-			type.value
+			type.value,
+			tag.value
 		)
+	);
+	// Searched or filtered on top of what the sidebar chose.
+	const filtered = computed(
+		() => !!(query.value.trim() || type.value || tag.value)
+	);
+	// Nothing in the open vault or folder at all, as opposed to no match.
+	const blank = computed(
+		() => !filtered.value && !!(chosen.value ?? folderVault.value)
 	);
 	// Only what the list shows counts as picked.
 	const pickedVisible = computed(() => {
@@ -284,12 +301,7 @@
 	// the trash, if it is there) only.
 	const unreadable = computed(() => {
 		const kind = filter.value.kind;
-		if (
-			(kind !== 'all' && kind !== 'trash') ||
-			query.value.trim() ||
-			type.value
-		)
-			return [];
+		if ((kind !== 'all' && kind !== 'trash') || filtered.value) return [];
 		return [...items.unreadable]
 			.filter(([, u]) => (u.deletedAt !== null) === (kind === 'trash'))
 			.map(([id]) => id);
@@ -325,33 +337,35 @@
 	]);
 	// The types to filter by: the built-in ones, then the custom types of the
 	// items, by template name.
-	const typeNames = computed(() => {
-		const custom = new Map<string, string>();
+	const types = computed(() => {
+		const custom = new Map<string, { name: string; icon?: string }>();
 		for (const e of items.items.values()) {
 			const id = e.item.type;
 			if (!id.startsWith('t:') || e.deletedAt) continue;
-			const name = data.templateFor(id, e.vaultId)?.name;
-			if (name || !custom.has(id))
-				custom.set(id, name ?? t('types.unknown'));
+			const own = data.templateFor(id, e.vaultId);
+			if (own || !custom.has(id))
+				custom.set(id, own ?? { name: t('types.unknown') });
 		}
 		return new Map([
 			...BUILTIN_TYPES.map(
-				(id) => [id, t(`templates.${id}.name`)] as const
+				(id) =>
+					[
+						id,
+						{ name: t(`templates.${id}.name`), icon: undefined },
+					] as const
 			),
-			...[...custom].sort((a, b) => a[1].localeCompare(b[1])),
+			...[...custom].sort((a, b) => a[1].name.localeCompare(b[1].name)),
 		]);
 	});
-	const typeMenu = computed<MenuEntry[]>(() => [
-		{
-			type: 'radio',
-			name: 'type',
-			label: t('vault.filterType'),
-			value: type.value,
-			items: [['', t('vault.allTypes')], ...typeNames.value].map(
-				([value, label]) => ({ value, label, closeOnSelect: true })
-			),
-		},
-	]);
+	const tags = computed(() =>
+		[...new Set([...items.metas.values()].flatMap((m) => m.tags))].sort(
+			(a, b) => a.localeCompare(b)
+		)
+	);
+	const choice = (on: boolean) => [
+		'min-w-0 justify-start gap-2 px-2 font-normal',
+		on ? 'bg-line font-semibold' : 'transition-colors hover:bg-line/60',
+	];
 	// What the open folder or collection offers (`level.…`): one below it, a
 	// new name, another place and deleting it.
 	const levelMenu = computed<MenuEntry[]>(() => {
@@ -470,6 +484,15 @@
 		query.value = '';
 		await nextTick();
 		searchRow.value?.querySelector('input')?.focus();
+	}
+
+	// A new vault opens right away, with nothing left that narrows the list.
+	function openVault(id: string) {
+		searching.value = false;
+		query.value = '';
+		type.value = '';
+		tag.value = '';
+		filter.value = { kind: 'vault', value: id };
 	}
 
 	// Closes the editor unless it holds changes the user wants to keep.
@@ -604,8 +627,6 @@
 				return collection.value?.def.name ?? '';
 			case 'org':
 				return orgs.orgs.find((o) => o.id === f.value)?.name ?? '';
-			default:
-				return f.value;
 		}
 	});
 	// Nothing in the vault yet (not while searching or after a failed load).
@@ -614,8 +635,7 @@
 			loaded.value &&
 			!error.value &&
 			filter.value.kind === 'all' &&
-			!query.value.trim() &&
-			!type.value &&
+			!filtered.value &&
 			!entries.value.length &&
 			!unreadable.value.length &&
 			!editing.value
@@ -847,22 +867,107 @@
 									data-testid="sort"
 								/>
 							</Menu>
-							<Menu
-								:items="typeMenu"
-								placement="bottom-end"
-								@value-change="
-									(_, value) => (type = value as string)
-								"
-							>
-								<IconButton
-									:icon="ListFilter"
-									:label="t('vault.filterType')"
-									:title="t('vault.filterType')"
-									:variant="type ? 'secondary' : 'text'"
-									size="sm"
-									data-testid="filter-type"
-								/>
-							</Menu>
+							<Popover placement="bottom-end">
+								<PopoverTrigger>
+									<IconButton
+										:icon="ListFilter"
+										:label="t('vault.filterBy')"
+										:title="t('vault.filterBy')"
+										:variant="
+											type || tag ? 'secondary' : 'text'
+										"
+										size="sm"
+										data-testid="filter-type"
+									/>
+								</PopoverTrigger>
+								<PopoverContent
+									:title="t('vault.filterBy')"
+									class="max-h-[70dvh] w-[38rem] overflow-y-auto"
+								>
+									<!-- One of each; the chosen one again: none. -->
+									<div
+										class="grid gap-4"
+										:class="
+											tags.length > 0 &&
+											'sm:grid-cols-[2fr_1fr]'
+										"
+									>
+										<section
+											role="group"
+											:aria-label="
+												t('vault.sectionTypes')
+											"
+										>
+											<h3
+												class="mb-1 px-2 text-xs font-semibold text-muted"
+											>
+												{{ t('vault.sectionTypes') }}
+											</h3>
+											<div
+												class="grid grid-cols-2 gap-0.5"
+											>
+												<Button
+													v-for="[id, own] in types"
+													:key="id"
+													variant="text"
+													size="sm"
+													:leading-icon="
+														typeIcon(id, own.icon)
+													"
+													:class="choice(type === id)"
+													:aria-pressed="type === id"
+													:title="own.name"
+													data-testid="filter-type-option"
+													@click="
+														type =
+															type === id
+																? ''
+																: id
+													"
+													><span class="truncate">{{
+														own.name
+													}}</span></Button
+												>
+											</div>
+										</section>
+										<section
+											v-if="tags.length"
+											role="group"
+											:aria-label="t('vault.sectionTags')"
+										>
+											<h3
+												class="mb-1 px-2 text-xs font-semibold text-muted"
+											>
+												{{ t('vault.sectionTags') }}
+											</h3>
+											<div class="grid gap-0.5">
+												<Button
+													v-for="name in tags"
+													:key="name"
+													variant="text"
+													size="sm"
+													:leading-icon="Tag"
+													:class="
+														choice(tag === name)
+													"
+													:aria-pressed="tag === name"
+													:title="name"
+													data-testid="filter-tag-option"
+													@click="
+														tag =
+															tag === name
+																? ''
+																: name
+													"
+													><span class="truncate">{{
+														name
+													}}</span></Button
+												>
+											</div>
+										</section>
+									</div>
+								</PopoverContent>
+							</Popover>
 							<Menu
 								v-if="moreMenu.length"
 								:items="moreMenu"
@@ -916,17 +1021,29 @@
 							t('errors.FOLDERS_UNREADABLE')
 						}}</Alert>
 					</div>
-					<div v-if="type" class="px-4">
+					<div v-if="type || tag" class="flex flex-wrap gap-2 px-4">
 						<Button
+							v-if="type"
 							variant="secondary"
 							size="sm"
 							:trailing-icon="X"
 							data-testid="filter-type-clear"
-							:title="t('vault.allTypes')"
+							:title="t('vault.filterClear')"
 							@click="type = ''"
 							>{{
-								typeNames.get(type) ?? t('types.unknown')
+								types.get(type)?.name ?? t('types.unknown')
 							}}</Button
+						>
+						<Button
+							v-if="tag"
+							variant="secondary"
+							size="sm"
+							:leading-icon="Tag"
+							:trailing-icon="X"
+							data-testid="filter-tag-clear"
+							:title="t('vault.filterClear')"
+							@click="tag = ''"
+							>{{ tag }}</Button
 						>
 					</div>
 					<div v-if="searching" ref="searchRow" class="px-4">
@@ -957,25 +1074,35 @@
 						v-if="!welcome && !entries.length && !unreadable.length"
 						size="sm"
 						:title="
-							folder && !query.trim()
-								? t('vault.folderEmptyTitle')
-								: t('vault.empty')
-						"
-						:description="
-							folder && organizable && !query.trim()
-								? t('vault.folderEmptyBody')
-								: undefined
+							t(
+								!blank
+									? 'vault.empty'
+									: folder
+										? 'vault.folderEmptyTitle'
+										: 'vault.vaultEmptyTitle'
+							)
 						"
 						:heading-level="2"
 					>
-						<template v-if="folder && !query.trim()" #actions>
-							<Button
-								variant="secondary"
-								size="sm"
-								data-testid="show-all"
-								@click="filter = { kind: 'all' }"
-								>{{ t('vault.showAll') }}</Button
-							>
+						<template v-if="blank && !readOnly" #actions>
+							<div class="flex flex-wrap justify-center gap-2">
+								<Button
+									size="sm"
+									:leading-icon="Plus"
+									data-testid="empty-new-item"
+									@click="chooserOpen = true"
+									>{{ t('vault.addItem') }}</Button
+								>
+								<Button
+									v-if="organizable"
+									variant="secondary"
+									size="sm"
+									:leading-icon="FolderPlus"
+									data-testid="empty-new-folder"
+									@click="folderAction('new', organizable.id)"
+									>{{ t('vault.addFolder') }}</Button
+								>
+							</div>
 						</template>
 					</EmptyState>
 					<div
@@ -1069,6 +1196,7 @@
 			:mode="vaultDialog.mode"
 			:org-id="vaultDialog.orgId"
 			:vault="chosen"
+			@created="openVault"
 		/>
 		<TypeChooser
 			v-model:open="chooserOpen"

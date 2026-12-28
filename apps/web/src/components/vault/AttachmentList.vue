@@ -1,6 +1,7 @@
 <script setup lang="ts">
 	import { computed, onBeforeUnmount, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Paperclip, Upload } from '@lucide/vue';
 	import {
 		Alert,
 		Button,
@@ -174,55 +175,68 @@
 <template>
 	<section
 		data-testid="attachments"
-		class="flex flex-col gap-2 rounded p-2"
-		:class="{ 'outline-2 outline-dashed': dragging }"
+		class="flex flex-col gap-3 rounded-lg border border-line p-4"
 		@dragover.prevent="dragging = writable"
 		@dragleave="dragging = false"
 		@drop.prevent="dropped"
 	>
-		<h3 class="font-semibold">{{ t('attachments.title') }}</h3>
+		<h3 class="flex items-center gap-2 text-sm font-semibold">
+			<Paperclip class="size-4 text-muted" aria-hidden="true" />{{
+				t('attachments.title')
+			}}
+		</h3>
 		<Alert v-if="error" status="danger" data-testid="attachment-error">{{
 			error
 		}}</Alert>
-		<p v-if="!list.length && !writable">{{ t('attachments.none') }}</p>
-		<ul class="flex flex-col gap-1">
+		<p v-if="!list.length && !writable" class="text-sm text-muted">
+			{{ t('attachments.none') }}
+		</p>
+		<ul v-if="list.length" class="flex flex-col gap-2">
 			<li
 				v-for="a in list"
 				:key="a.id"
 				data-testid="attachment"
-				class="flex flex-wrap items-center gap-2"
+				class="flex flex-wrap items-center gap-2 text-sm"
 			>
-				<span class="font-medium" data-testid="attachment-name">{{
-					a.name ?? t('attachments.unreadable')
-				}}</span>
-				<span v-if="a.size !== null" class="text-sm">{{
+				<span
+					class="min-w-0 truncate font-medium"
+					:title="a.name ?? undefined"
+					data-testid="attachment-name"
+					>{{ a.name ?? t('attachments.unreadable') }}</span
+				>
+				<span v-if="a.size !== null" class="text-muted">{{
 					size(a.size)
 				}}</span>
-				<template v-if="a.name !== null">
+				<span class="ms-auto flex flex-wrap gap-1">
+					<template v-if="a.name !== null">
+						<Button
+							variant="secondary"
+							size="sm"
+							data-testid="attachment-download"
+							:disabled="!!busy"
+							@click="download(a)"
+							>{{ t('attachments.download') }}</Button
+						>
+						<Button
+							v-if="previewKind(a.mime, a.size)"
+							variant="secondary"
+							size="sm"
+							data-testid="attachment-preview"
+							:disabled="!!busy"
+							@click="show(a)"
+							>{{ t('attachments.preview') }}</Button
+						>
+					</template>
 					<Button
+						v-if="writable"
 						variant="secondary"
-						data-testid="attachment-download"
+						size="sm"
+						data-testid="attachment-delete"
 						:disabled="!!busy"
-						@click="download(a)"
-						>{{ t('attachments.download') }}</Button
+						@click="remove(a)"
+						>{{ t('attachments.delete') }}</Button
 					>
-					<Button
-						v-if="previewKind(a.mime, a.size)"
-						variant="secondary"
-						data-testid="attachment-preview"
-						:disabled="!!busy"
-						@click="show(a)"
-						>{{ t('attachments.preview') }}</Button
-					>
-				</template>
-				<Button
-					v-if="writable"
-					variant="secondary"
-					data-testid="attachment-delete"
-					:disabled="!!busy"
-					@click="remove(a)"
-					>{{ t('attachments.delete') }}</Button
-				>
+				</span>
 			</li>
 		</ul>
 		<Progress
@@ -233,7 +247,15 @@
 			:animated="busy.share === undefined"
 			:striped="busy.share === undefined"
 		/>
-		<div v-if="writable" class="flex flex-wrap items-center gap-2">
+		<div
+			v-if="writable"
+			data-testid="attachment-drop"
+			class="flex flex-col items-center gap-2 rounded-lg border-2 border-dashed p-5 text-center transition-colors"
+			:class="
+				dragging ? 'border-primary bg-line/60' : 'border-line-strong'
+			"
+		>
+			<Upload class="size-6 text-muted" aria-hidden="true" />
 			<input
 				ref="input"
 				type="file"
@@ -249,7 +271,7 @@
 				@click="input?.click()"
 				>{{ t('attachments.add') }}</Button
 			>
-			<span class="text-sm">{{ t('attachments.drop') }}</span>
+			<span class="text-sm text-muted">{{ t('attachments.drop') }}</span>
 		</div>
 		<Dialog
 			:open="!!preview"

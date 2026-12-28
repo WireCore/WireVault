@@ -245,7 +245,7 @@ test('the type filter works within a vault and is cleared at its chip', async ()
 	await mountVault();
 	await click('[data-testid=vault-v1]');
 	await click('[data-testid=filter-type]');
-	qa('[role=menuitemradio]')
+	qa('[data-testid=filter-type-option]')
 		.find((e) => e.textContent.trim() === en.templates.login.name)!
 		.click();
 	await flushPromises();
@@ -313,7 +313,12 @@ test('choosing a vault shows only its items; "create vault" makes an org vault',
 	put('v2', 'Shared');
 	const create = vi
 		.spyOn(useItemsStore(), 'createVault')
-		.mockResolvedValue(undefined);
+		.mockImplementation(async (name) => {
+			useItemsStore().vaults.push(
+				vaultInfo({ id: 'v9', name, orgId: 'o1' })
+			);
+			return 'v9';
+		});
 	await mountVault();
 	expect(titles().sort()).toEqual(['Mine', 'Shared']);
 	await click('[data-testid=vault-v2]');
@@ -323,6 +328,10 @@ test('choosing a vault shows only its items; "create vault" makes an org vault',
 	await type('[data-testid=vault-name]', ' Fresh ');
 	await click('[data-testid=vault-submit]');
 	expect(create).toHaveBeenCalledWith('Fresh', 'o1', null);
+	// It opens right away.
+	expect(q('h1')!.textContent).toContain('Fresh');
+	expect(titles()).toEqual([]);
+	expect(body().textContent).toContain(en.vault.vaultEmptyTitle);
 });
 
 test('a failed vault creation shows the error and keeps the dialog', async () => {

@@ -215,7 +215,9 @@ const text = () => body().textContent ?? '';
 // The types the filter of the list offers.
 const typeChoices = async () => {
 	await click('[data-testid=filter-type]');
-	const names = qa('[role=menuitemradio]').map((e) => e.textContent.trim());
+	const names = qa('[data-testid=filter-type-option]').map((e) =>
+		e.textContent.trim()
+	);
 	await click('[data-testid=filter-type]');
 	return names;
 };

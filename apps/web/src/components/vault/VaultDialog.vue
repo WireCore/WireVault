@@ -24,6 +24,7 @@
 		vault?: VaultInfo;
 	}>();
 	const open = defineModel<boolean>('open', { required: true });
+	const emit = defineEmits<{ created: [id: string] }>();
 	const { t } = useI18n();
 	const errorText = useErrorText();
 	const items = useItemsStore();
@@ -61,10 +62,13 @@
 		error.value = '';
 		try {
 			if (props.mode === 'new')
-				await items.createVault(
-					name.value.trim(),
-					props.orgId,
-					icon.value
+				emit(
+					'created',
+					await items.createVault(
+						name.value.trim(),
+						props.orgId,
+						icon.value
+					)
 				);
 			else {
 				const { id, orgId, icon: before } = props.vault!;

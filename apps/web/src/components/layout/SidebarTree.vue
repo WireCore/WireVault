@@ -61,6 +61,8 @@
 	const rows = [
 		'[&_[data-part=branch-control]]:h-9 [&_[data-part=branch-control]]:ps-[calc((min(var(--depth),7)-1)*12px+var(--inset))]',
 		'[&_[data-part=item]]:h-9 [&_[data-part=item]]:ps-[calc((min(var(--depth),7)-1)*12px+var(--inset)+24px)]',
+		'[&_[data-part=branch-control]:not([data-selected])]:transition-colors [&_[data-part=branch-control]:not([data-selected])]:hover:bg-line/60',
+		'[&_[data-part=item]:not([data-selected])]:transition-colors [&_[data-part=item]:not([data-selected])]:hover:bg-line/60',
 	];
 </script>
 

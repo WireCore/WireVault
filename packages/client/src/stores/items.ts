@@ -453,15 +453,16 @@ export const useItemsStore = defineStore('items', () => {
 	const createPrivateVault = (publicKey: Uint8Array) =>
 		newVault(translate('vault.defaultName'), publicKey);
 
-	/// A new vault, private or of `orgId`, then a reload. With D36 on, the org
-	/// key gets a grant too.
+	/// A new vault, private or of `orgId`, then a reload; returns its id. With D36
+	/// on, the org key gets a grant too.
 	async function createVault(
 		name: string,
 		orgId?: string,
 		icon?: string | null
 	) {
+		let made: Awaited<ReturnType<typeof newVault>>;
 		if (!orgId)
-			await newVault(
+			made = await newVault(
 				name,
 				vault().unlockedKeys().publicKey,
 				undefined,
@@ -475,7 +476,7 @@ export const useItemsStore = defineStore('items', () => {
 			if (!org || own === undefined || orgKey === undefined)
 				throw new Error('ORG_NOT_READY');
 			// The own grant goes to the opened membership key, not the sync's.
-			await newVault(
+			made = await newVault(
 				name,
 				await crypto.publicKeyOf(own),
 				{
@@ -492,6 +493,7 @@ export const useItemsStore = defineStore('items', () => {
 			);
 		}
 		await load();
+		return made.id;
 	}
 
 	/// For the data store only: the data vault of the user or of `orgId`,

@@ -337,22 +337,36 @@ test('a folder dialog writes nothing once its folder or the chosen parent is gon
 		'Alpha / Once'
 	);
 	await submit();
-	expect(q('[data-testid=folder-name]')).toBeNull();
+	await vi.waitFor(() => expect(q('[data-testid=folder-name]')).toBeNull());
 	expect(
 		items.vaults[0].folders.filter((f) => f.name === 'Once')
 	).toHaveLength(1);
 });
 
-test('an empty folder says how to fill it only to those who may', async () => {
+test('an empty vault or folder offers a new entry and a folder only to those who may write', async () => {
 	const [own] = useItemsStore().vaults;
 	own.folders = [...TREE];
 	useItemsStore().vaults.push({ ...own, id: 'read', role: 'read' });
 	await mountVault();
 	await openFolder('c');
-	expect(body().textContent).toContain(en.vault.folderEmptyBody);
+	expect(body().textContent).toContain(en.vault.folderEmptyTitle);
+	await click('[data-testid=empty-new-folder]');
+	// Below the open folder.
+	expect(q<HTMLSelectElement>('[data-testid=folder-parent]')!.value).toBe(
+		'c'
+	);
+	await click('[data-testid=folder-cancel]');
+	await click('[data-testid=empty-new-item]');
+	expect(q('[data-testid=type-chooser]')).not.toBeNull();
+	await click('[data-testid=chooser-cancel]');
 	await openFolder('c', 'read');
 	expect(body().textContent).toContain(en.vault.folderEmptyTitle);
-	expect(body().textContent).not.toContain(en.vault.folderEmptyBody);
+	expect(q('[data-testid=empty-new-item]')).toBeNull();
+	expect(q('[data-testid=empty-new-folder]')).toBeNull();
+
+	await click(`[data-testid=vault-${own.id}]`);
+	expect(body().textContent).toContain(en.vault.vaultEmptyTitle);
+	expect(q('[data-testid=empty-new-folder]')).not.toBeNull();
 });
 
 test('deleting a folder names its sublevels, keeps the entries and falls back to the vault', async () => {
@@ -530,12 +544,23 @@ test('tags are suggested from all own items and filter the list', async () => {
 		tags: ['home', 'work', 'fresh'],
 	});
 
-	await wrapper
-		.findAll('a')
-		.find((a) => a.text() === 'work')!
-		.trigger('click');
+	// No tags in the sidebar: they are in the list's filter, with the types.
+	expect(wrapper.findAll('a').some((a) => a.text() === 'work')).toBe(false);
+	await click('[data-testid=filter-type]');
+	const tags = () => qa('[data-testid=filter-tag-option]');
+	expect(tags().map((o) => o.textContent.trim())).toEqual(['home', 'work']);
+	tags()[1].click();
 	await flushPromises();
 	expect(titles(wrapper).sort()).toEqual(['One', 'Two']);
+	// The same again: no filter.
+	tags()[1].click();
+	await flushPromises();
+	expect(titles(wrapper)).toHaveLength(3);
+	tags()[0].click();
+	await flushPromises();
+	expect(titles(wrapper)).toEqual(['Two']);
+	await click('[data-testid=filter-tag-clear]');
+	expect(titles(wrapper)).toHaveLength(3);
 });
 
 // Typing the delimiter finishes a tag, as a user would do.

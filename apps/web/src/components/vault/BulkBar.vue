@@ -1,9 +1,20 @@
 <script setup lang="ts">
-	import { computed, ref } from 'vue';
+	import { computed, nextTick, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import {
+		FolderInput,
+		Library,
+		Star,
+		StarOff,
+		Trash2,
+		Vault,
+	} from '@lucide/vue';
 	import {
 		Alert,
 		Button,
+		Dialog,
+		DialogContent,
+		Field,
 		NativeSelect,
 		confirm,
 	} from '@wirecore/wirelayer-vue';
@@ -44,9 +55,11 @@
 		skipped: number;
 		error: string;
 	} | null>(null);
-	const folder = ref('');
-	const vault = ref('');
-	const collection = ref('');
+	// The action whose target is being chosen in the dialog.
+	type Choice = 'folder' | 'vault' | 'collection';
+	const asking = ref<Choice>('folder');
+	const open = ref(false);
+	const target = ref('');
 
 	const own = (e: DecryptedItem) => !items.shared.has(e.id);
 	const writable = (e: DecryptedItem) =>
@@ -213,22 +226,50 @@
 	}
 	defineExpose({ apply });
 
-	function pickFolder(value: string) {
-		folder.value = '';
-		if (value && folderVault.value)
-			void apply({
+	const choices = computed(
+		() =>
+			({
+				folder: {
+					title: t('bulk.folder'),
+					label: t('organize.folder'),
+					items: folders.value,
+				},
+				vault: {
+					title: t('bulk.vault'),
+					label: t('editor.vault'),
+					items: vaults.value,
+				},
+				collection: {
+					title: t('collections.assign'),
+					label: t('bulk.collection'),
+					items: collections.value,
+				},
+			})[asking.value]
+	);
+	function ask(what: Choice) {
+		asking.value = what;
+		target.value = '';
+		open.value = true;
+	}
+	// `on`: into the collection or out of it.
+	async function choose(on = true) {
+		const id = target.value;
+		const inVault = folderVault.value?.id;
+		if (!id) return;
+		// Closed first: a move may ask for more in a dialog of its own.
+		open.value = false;
+		await nextTick();
+		if (asking.value === 'vault')
+			await apply({ kind: 'vault', vaultId: id });
+		else if (asking.value === 'collection')
+			await apply({ kind: 'collection', id, on });
+		else if (inVault)
+			await apply({
 				kind: 'folder',
-				vaultId: folderVault.value.id,
-				folderId: value === '-' ? null : value,
+				vaultId: inVault,
+				folderId: id === '-' ? null : id,
 			});
 	}
-	function pickVault(value: string) {
-		vault.value = '';
-		if (value) void apply({ kind: 'vault', vaultId: value });
-	}
-	const setCollection = (on: boolean) =>
-		collection.value &&
-		apply({ kind: 'collection', id: collection.value, on });
 </script>
 
 <template>
@@ -245,29 +286,43 @@
 			:aria-label="t('bulk.label')"
 			class="flex flex-wrap items-center gap-2"
 		>
-			<NativeSelect
+			<Button
 				v-if="folderVault"
-				v-model="folder"
+				variant="secondary"
+				size="sm"
+				:leading-icon="FolderInput"
 				data-testid="bulk-folder"
 				:disabled="busy"
-				:items="folders"
-				:placeholder="t('bulk.folder')"
-				:aria-label="t('bulk.folder')"
-				@update:model-value="pickFolder"
-			/>
-			<NativeSelect
+				:title="t('bulk.folder')"
+				@click="ask('folder')"
+				>{{ t('bulk.toFolder') }}</Button
+			>
+			<Button
 				v-if="vaults.length > 1"
-				v-model="vault"
+				variant="secondary"
+				size="sm"
+				:leading-icon="Vault"
 				data-testid="bulk-vault"
 				:disabled="busy"
-				:items="vaults"
-				:placeholder="t('bulk.vault')"
-				:aria-label="t('bulk.vault')"
-				@update:model-value="pickVault"
-			/>
+				:title="t('bulk.vault')"
+				@click="ask('vault')"
+				>{{ t('bulk.toVault') }}</Button
+			>
+			<Button
+				v-if="collections.length"
+				variant="secondary"
+				size="sm"
+				:leading-icon="Library"
+				data-testid="bulk-collection"
+				:disabled="busy"
+				:title="t('collections.assign')"
+				@click="ask('collection')"
+				>{{ t('bulk.collections') }}</Button
+			>
 			<Button
 				variant="secondary"
 				size="sm"
+				:leading-icon="Star"
 				data-testid="bulk-favorite"
 				:disabled="busy"
 				@click="apply({ kind: 'favorite', on: true })"
@@ -276,40 +331,16 @@
 			<Button
 				variant="secondary"
 				size="sm"
+				:leading-icon="StarOff"
 				data-testid="bulk-unfavorite"
 				:disabled="busy"
 				@click="apply({ kind: 'favorite', on: false })"
 				>{{ t('bulk.unfavorite') }}</Button
 			>
-			<template v-if="collections.length">
-				<NativeSelect
-					v-model="collection"
-					data-testid="bulk-collection"
-					:disabled="busy"
-					:items="collections"
-					:placeholder="t('bulk.collection')"
-					:aria-label="t('bulk.collection')"
-				/>
-				<Button
-					variant="secondary"
-					size="sm"
-					data-testid="bulk-collection-add"
-					:disabled="busy || !collection"
-					@click="setCollection(true)"
-					>{{ t('bulk.collectionAdd') }}</Button
-				>
-				<Button
-					variant="secondary"
-					size="sm"
-					data-testid="bulk-collection-remove"
-					:disabled="busy || !collection"
-					@click="setCollection(false)"
-					>{{ t('bulk.collectionRemove') }}</Button
-				>
-			</template>
 			<Button
 				variant="secondary"
 				size="sm"
+				:leading-icon="Trash2"
 				data-testid="bulk-trash"
 				:disabled="busy"
 				@click="apply({ kind: 'trash' })"
@@ -334,5 +365,45 @@
 				{{ t('bulk.skipped', { n: result.skipped }, result.skipped) }}
 			</p>
 		</Alert>
+		<Dialog v-model:open="open">
+			<DialogContent :title="choices.title">
+				<Field :label="choices.label">
+					<NativeSelect
+						v-model="target"
+						data-testid="bulk-target"
+						:items="choices.items"
+						:placeholder="t('bulk.choose')"
+					/>
+				</Field>
+				<template #footer>
+					<template v-if="asking === 'collection'">
+						<Button
+							variant="secondary"
+							data-testid="bulk-collection-remove"
+							:disabled="!target"
+							@click="choose(false)"
+							>{{ t('bulk.collectionRemove') }}</Button
+						>
+						<Button
+							data-testid="bulk-collection-add"
+							:disabled="!target"
+							@click="choose()"
+							>{{ t('bulk.collectionAdd') }}</Button
+						>
+					</template>
+					<template v-else>
+						<Button variant="secondary" @click="open = false">{{
+							t('organize.cancel')
+						}}</Button>
+						<Button
+							data-testid="bulk-confirm"
+							:disabled="!target"
+							@click="choose()"
+							>{{ t('organize.move') }}</Button
+						>
+					</template>
+				</template>
+			</DialogContent>
+		</Dialog>
 	</div>
 </template>

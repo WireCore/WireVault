@@ -83,9 +83,6 @@
 	const orgs = computed(() =>
 		orgStore.orgs.filter((o) => !orgStore.locked.includes(o.id))
 	);
-	const tags = computed(() =>
-		[...new Set([...items.metas.values()].flatMap((m) => m.tags))].sort()
-	);
 	// Chosen on another page: the vault opens with it.
 	function select(next: Filter) {
 		nav.filter = next;
@@ -133,16 +130,6 @@
 			link(t('vault.filterFavorites'), { kind: 'favorites' }, Star),
 			link(t('vault.filterShared'), { kind: 'shared' }, Users),
 			link(t('vault.filterTrash'), { kind: 'trash' }, Trash2),
-			...(tags.value.length
-				? [
-						{
-							label: t('vault.sectionTags'),
-							children: tags.value.map((tag) =>
-								link(tag, { kind: 'tag', value: tag })
-							),
-						},
-					]
-				: []),
 		];
 		return { items, filters };
 	});
@@ -332,13 +319,19 @@
 	// A row of the sidebar: a text button like the SidebarNav's links.
 	const row = (current: boolean) => [
 		'h-9 w-full justify-start gap-2.5 px-2.5 text-sm font-normal',
-		current && 'bg-line font-semibold',
+		current
+			? 'bg-line font-semibold'
+			: 'transition-colors hover:bg-line/60',
 	];
+	// The same hover for the links of a SidebarNav (not its logo).
+	const links =
+		'[&_li_a:not([aria-current=page])]:transition-colors [&_li_a:not([aria-current=page])]:hover:bg-line/60';
 </script>
 
 <template>
 	<div class="flex min-h-full flex-col gap-1">
 		<SidebarNav
+			:class="links"
 			:items="filterNav.items"
 			:label="t('vault.navLabel')"
 			:is-current="(i) => i.href === key(filter)"
@@ -543,7 +536,7 @@
 					query: { vault: v.id },
 				}"
 				:title="v.name"
-				class="flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm hover:bg-bg-2"
+				class="flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors hover:bg-line/60"
 				><Vault
 					class="size-4 shrink-0 text-muted"
 					aria-hidden="true"
@@ -622,6 +615,7 @@
 		</section>
 		<SidebarNav
 			class="mt-auto border-t border-line pt-2"
+			:class="links"
 			:items="pageItems"
 			:label="t('layout.pages')"
 			:link-as="RouterLink"

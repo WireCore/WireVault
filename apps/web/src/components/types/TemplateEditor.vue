@@ -358,34 +358,39 @@
 					@update:checked="setRole(field, !!$event)"
 					>{{ t(`types.role.${ROLES[field.type]}`) }}</Checkbox
 				>
-				<Textarea
-					v-if="field.type === 'select'"
-					:model-value="
-						optionText.get(field.id) ??
-						(field.options ?? []).join('\n')
-					"
-					:data-testid="`field-options-${field.id}`"
-					:aria-label="t('editor.options')"
-					:placeholder="t('editor.options')"
-					@update:model-value="optionText.set(field.id, $event ?? '')"
-					@blur="setOptions(field)"
-				/>
-				<NativeSelect
-					v-if="field.type === 'select'"
-					:model-value="(field.default as string | null) ?? ''"
-					:items="
-						(field.options ?? []).map((o) => ({
-							value: o,
-							label: o,
-						}))
-					"
-					:placeholder="t('editor.noChoice')"
-					:aria-label="t('types.default')"
-					:data-testid="`field-default-${field.id}`"
-					@update:model-value="
-						field.default = ($event as string) || null
-					"
-				/>
+				<template v-if="field.type === 'select'">
+					<Field :label="t('editor.options')">
+						<Textarea
+							:model-value="
+								optionText.get(field.id) ??
+								(field.options ?? []).join('\n')
+							"
+							:data-testid="`field-options-${field.id}`"
+							@update:model-value="
+								optionText.set(field.id, $event ?? '')
+							"
+							@blur="setOptions(field)"
+						/>
+					</Field>
+					<Field :label="t('types.default')">
+						<NativeSelect
+							:model-value="
+								(field.default as string | null) ?? ''
+							"
+							:items="
+								(field.options ?? []).map((o) => ({
+									value: o,
+									label: o,
+								}))
+							"
+							:placeholder="t('editor.noChoice')"
+							:data-testid="`field-default-${field.id}`"
+							@update:model-value="
+								field.default = ($event as string) || null
+							"
+						/>
+					</Field>
+				</template>
 				<Switch
 					v-else-if="field.type === 'boolean'"
 					:checked="field.default === true"
@@ -393,14 +398,16 @@
 					@update:checked="field.default = !!$event"
 					>{{ t('types.default') }}</Switch
 				>
-				<Input
+				<Field
 					v-else-if="STRING_DEFAULT.includes(field.type)"
-					:model-value="(field.default as string | null) ?? ''"
-					:aria-label="t('types.default')"
-					:placeholder="t('types.default')"
-					:data-testid="`field-default-${field.id}`"
-					@update:model-value="field.default = $event || null"
-				/>
+					:label="t('types.default')"
+				>
+					<Input
+						:model-value="(field.default as string | null) ?? ''"
+						:data-testid="`field-default-${field.id}`"
+						@update:model-value="field.default = $event || null"
+					/>
+				</Field>
 			</div>
 
 			<div class="flex flex-wrap gap-2">

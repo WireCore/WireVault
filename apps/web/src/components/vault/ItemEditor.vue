@@ -324,15 +324,18 @@
 					:key="section.id"
 					class="grid grid-cols-6 gap-x-3 gap-y-4"
 				>
-					<Input
+					<Field
 						v-if="
 							section.label !== null && !fromTemplate(section.id)
 						"
-						v-model="section.label"
-						:data-testid="`section-label-${section.id}`"
-						:aria-label="t('editor.sectionName')"
+						:label="t('editor.sectionName')"
 						class="col-span-6"
-					/>
+					>
+						<Input
+							v-model="section.label"
+							:data-testid="`section-label-${section.id}`"
+						/>
+					</Field>
 					<h3
 						v-else-if="sectionLabel(section)"
 						class="col-span-6 text-sm font-semibold"

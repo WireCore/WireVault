@@ -13,7 +13,7 @@ import type {
 
 export type Filter =
 	| { kind: 'all' | 'favorites' | 'trash' | 'shared' }
-	| { kind: 'org' | 'tag' | 'vault'; value: string }
+	| { kind: 'org' | 'vault'; value: string }
 	| { kind: 'folder'; vaultId: string; value: string }
 	| { kind: 'collection'; scope: DataScope; id: string };
 export type Sort = 'name' | 'modified' | 'created' | 'lastUsed';
@@ -67,7 +67,9 @@ export function visible(
 	shared = new Map<string, SharedInfo>(),
 	vaults: VaultInfo[] = [],
 	// Only items of this type; empty: every type.
-	type = ''
+	type = '',
+	// Only items with this tag; empty: any.
+	tag = ''
 ) {
 	const meta = (e: DecryptedItem) => metas.get(e.id) ?? NO_META;
 	const within =
@@ -98,6 +100,7 @@ export function visible(
 	);
 	const list = [...all].filter((e) => {
 		if (type && e.item.type !== type) return false;
+		if (tag && !meta(e).tags.includes(tag)) return false;
 		if (filter.kind === 'trash') return e.deletedAt !== null;
 		if (e.deletedAt) return false;
 		if (filter.kind === 'vault' && e.vaultId !== filter.value) return false;
@@ -105,8 +108,6 @@ export function visible(
 		if (filter.kind === 'shared' && !shared.has(e.id)) return false;
 		const m = meta(e);
 		if (filter.kind === 'favorites' && !m.favorite) return false;
-		if (filter.kind === 'tag' && !m.tags.includes(filter.value))
-			return false;
 		const place = orgMetas.get(e.id)?.folderId;
 		if (
 			filter.kind === 'folder' &&

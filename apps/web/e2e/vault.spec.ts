@@ -190,10 +190,13 @@ test('folder, tag and favorite filters', async () => {
 	await link(page, 'Favorites').click();
 	await expect(row(page, TITLE)).toBeVisible();
 	await expect(row(page, 'Plain-Item')).toHaveCount(0);
-	await page.getByRole('button', { name: 'Tags', exact: true }).click();
-	await link(page, TAG).click();
+	await link(page, 'All items').click();
+	await page.getByTestId('filter-type').click();
+	await page.getByRole('button', { name: TAG, exact: true }).click();
+	await page.keyboard.press('Escape');
 	await expect(row(page, TITLE)).toBeVisible();
 	await expect(row(page, 'Plain-Item')).toHaveCount(0);
+	await page.getByTestId('filter-tag-clear').click();
 	await treeNode(page, FOLDER).click();
 	await expect(row(page, TITLE)).toBeVisible();
 	await expect(row(page, 'Plain-Item')).toHaveCount(0);

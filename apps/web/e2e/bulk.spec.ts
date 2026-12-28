@@ -123,7 +123,10 @@ test('two items picked with Ctrl+click move into the org vault and still open af
 	await box(MOVE_B).click({ modifiers: ['Shift'] });
 	await expect(a.getByTestId('bulk-count')).toHaveText('2 items selected');
 	await shot(a, 'bulk-selection');
-	await a.getByTestId('bulk-vault').selectOption(vaultId);
+	await a.getByTestId('bulk-vault').click();
+	await a.getByTestId('bulk-target').selectOption(vaultId);
+	await shot(a, 'bulk-vault');
+	await a.getByTestId('bulk-confirm').click();
 	await expect
 		.poll(async () =>
 			(await sync()).items.filter((i) => i.vaultId === vaultId)

@@ -171,7 +171,7 @@
 			<RouterLink
 				:to="{ name: 'item', params: { id: entry.id } }"
 				:aria-current="entry.id === selected ? 'true' : undefined"
-				class="flex min-w-0 items-center gap-3 rounded-md p-2 hover:bg-bg-2 aria-[current=true]:bg-line"
+				class="flex min-w-0 items-center gap-3 rounded-md p-2 transition-colors not-aria-[current=true]:hover:bg-line/60 aria-[current=true]:bg-line"
 				draggable="true"
 				@click="click($event, entry.id)"
 				@dragstart="drag($event, entry.id)"

@@ -127,6 +127,22 @@ async function choose(sel: string, value: string) {
 	await flushPromises();
 }
 
+const click = async (sel: string) => {
+	q(sel)!.click();
+	await flushPromises();
+};
+// The action's button opens a dialog with the targets.
+async function moveTo(action: 'folder' | 'vault', value: string) {
+	await click(`[data-testid=bulk-${action}]`);
+	await choose('[data-testid=bulk-target]', value);
+	await click('[data-testid=bulk-confirm]');
+}
+const offered = () => [
+	...document.body.querySelectorAll<HTMLOptionElement>(
+		'[data-testid=bulk-target] option'
+	),
+];
+
 beforeEach(() => {
 	setActivePinia(createPinia());
 	useSessionStore().user = { id: 'u1', email: 'a@b.c' };
@@ -230,11 +246,13 @@ test('bulk actions go item by item, skip what they do not fit and report failure
 
 	// Only writable vaults are offered; the read-only item is skipped, the
 	// one already there too.
-	const offered = [
-		...document.body.querySelectorAll('[data-testid=bulk-vault] option'),
-	].map((o) => o.getAttribute('value'));
-	expect(offered).not.toContain('v3');
-	await choose('[data-testid=bulk-vault]', 'v2');
+	await click('[data-testid=bulk-vault]');
+	expect(offered().map((o) => o.getAttribute('value'))).not.toContain('v3');
+	// Nothing happens before the dialog is confirmed.
+	await choose('[data-testid=bulk-target]', 'v2');
+	expect(move).not.toHaveBeenCalled();
+	await click('[data-testid=bulk-confirm]');
+	expect(q('[data-testid=bulk-target]')).toBeNull();
 	expect(move.mock.calls).toEqual([
 		['a', 'v2'],
 		['b', 'v2'],
@@ -334,15 +352,16 @@ test('"move to folder" is there only while all picked entries lie in one writabl
 	await mountVault();
 	await clickWith(link('A'), { ctrlKey: true });
 	await clickWith(link('B'), { ctrlKey: true });
-	expect(
-		[
-			...document.body.querySelectorAll(
-				'[data-testid=bulk-folder] option'
-			),
-		].map((o) => o.textContent.trim())
-	).toEqual([en.bulk.folder, en.organize.noFolder, 'Net', 'Net / LAN']);
-	await choose('[data-testid=bulk-folder]', 'f2');
-	await choose('[data-testid=bulk-folder]', '-');
+	await click('[data-testid=bulk-folder]');
+	expect(offered().map((o) => o.textContent.trim())).toEqual([
+		en.bulk.choose,
+		en.organize.noFolder,
+		'Net',
+		'Net / LAN',
+	]);
+	await choose('[data-testid=bulk-target]', 'f2');
+	await click('[data-testid=bulk-confirm]');
+	await moveTo('folder', '-');
 	expect(place.mock.calls).toEqual([
 		['a', 'f2'],
 		['b', 'f2'],
@@ -408,7 +427,7 @@ test('a move into another org or the private area asks first, naming the shares 
 
 	// Declined: nothing moves.
 	ui.confirm.mockResolvedValueOnce(false);
-	await choose('[data-testid=bulk-vault]', 'v1');
+	await moveTo('vault', 'v1');
 	expect(ui.confirm).toHaveBeenCalledTimes(1);
 	const asked = ui.confirm.mock.calls[0][0] as {
 		title: string;
@@ -423,7 +442,7 @@ test('a move into another org or the private area asks first, naming the shares 
 	expect(move).not.toHaveBeenCalled();
 
 	ui.confirm.mockResolvedValueOnce(true);
-	await choose('[data-testid=bulk-vault]', 'v1');
+	await moveTo('vault', 'v1');
 	expect(move.mock.calls).toEqual([
 		['e', 'v1'],
 		['f', 'v1'],
@@ -432,7 +451,7 @@ test('a move into another org or the private area asks first, naming the shares 
 	// Within the org nothing is lost: no question.
 	move.mockClear();
 	await clickWith(link('F'), { ctrlKey: true });
-	await choose('[data-testid=bulk-vault]', 'o2');
+	await moveTo('vault', 'o2');
 	expect(ui.confirm).toHaveBeenCalledTimes(2);
 	expect(move.mock.calls).toEqual([['e', 'o2']]);
 });

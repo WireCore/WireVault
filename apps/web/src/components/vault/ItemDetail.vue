@@ -22,6 +22,7 @@
 		Button,
 		Dialog,
 		DialogContent,
+		Field,
 		IconButton,
 		Menu,
 		NativeSelect,
@@ -332,28 +333,32 @@
 			:entry="entry"
 			:writable="writable && !entry.deletedAt"
 		/>
-		<section v-if="!entry.deletedAt && !shared" class="flex flex-col gap-2">
-			<NativeSelect
+		<section v-if="!entry.deletedAt && !shared" class="flex flex-col gap-4">
+			<Field
 				v-if="folders.length"
-				data-testid="item-folder"
+				:label="t('organize.folder')"
 				class="max-w-64"
-				:model-value="folderId ?? ''"
-				:items="folders"
-				:placeholder="t('organize.noFolder')"
-				:aria-label="t('organize.folder')"
-				@update:model-value="
-					(id: string) =>
-						run(() => items.placeItem(entry.id, id || null))
-				"
-			/>
-			<TagsInput
-				:model-value="meta.tags"
-				:suggestions="allTags"
-				open-on-focus
-				:placeholder="t('organize.tagsPlaceholder')"
-				:aria-label="t('organize.tags')"
-				@update:model-value="(tags: string[]) => setMeta({ tags })"
-			/>
+			>
+				<NativeSelect
+					data-testid="item-folder"
+					:model-value="folderId ?? ''"
+					:items="folders"
+					:placeholder="t('organize.noFolder')"
+					@update:model-value="
+						(id: string) =>
+							run(() => items.placeItem(entry.id, id || null))
+					"
+				/>
+			</Field>
+			<Field :label="t('organize.tags')">
+				<TagsInput
+					:model-value="meta.tags"
+					:suggestions="allTags"
+					open-on-focus
+					:placeholder="t('organize.tagsPlaceholder')"
+					@update:model-value="(tags: string[]) => setMeta({ tags })"
+				/>
+			</Field>
 		</section>
 		<HistoryDialog
 			v-if="!entry.deletedAt"

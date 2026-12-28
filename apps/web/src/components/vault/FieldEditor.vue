@@ -113,6 +113,14 @@
 	const labelled = computed(
 		() => field.value.type === 'url' && !custom.value
 	);
+	// An added field shows its name in an input: the value gets a label of
+	// its own (URL and select place it themselves, a switch has its text).
+	const valueLabel = computed(
+		() =>
+			custom.value &&
+			known.value &&
+			![...GROUPED, 'url', 'select', 'boolean'].includes(field.value.type)
+	);
 
 	const generating = ref(false);
 	// Secrets that span lines (a single-line password input would drop the
@@ -199,15 +207,20 @@
 
 <template>
 	<div :data-testid="`field-${field.id}`" class="flex flex-col gap-1">
-		<div class="flex items-center gap-2">
-			<Input
+		<div class="flex items-end gap-2">
+			<label
 				v-if="custom && known"
-				:model-value="field.label ?? ''"
-				:data-testid="`label-${field.id}`"
-				:aria-label="t('editor.fieldName')"
-				class="min-w-0 grow"
-				@update:model-value="set({ label: $event })"
-			/>
+				class="flex min-w-0 grow flex-col gap-1"
+			>
+				<span class="text-sm font-medium">{{
+					t('editor.fieldName')
+				}}</span>
+				<Input
+					:model-value="field.label ?? ''"
+					:data-testid="`label-${field.id}`"
+					@update:model-value="set({ label: $event })"
+				/>
+			</label>
 			<span
 				v-else
 				class="text-sm font-medium"
@@ -224,6 +237,13 @@
 			>
 		</div>
 
+		<!-- For the eye; the input itself is named after its field. -->
+		<span
+			v-if="valueLabel"
+			class="mt-1 text-sm font-medium"
+			aria-hidden="true"
+			>{{ t('editor.fieldValue') }}</span
+		>
 		<template v-if="passkey">
 			<span>{{ t('vault.passkeyRp') }}: {{ passkey.rpId }}</span>
 			<span>{{ t('vault.passkeyUser') }}: {{ passkey.userName }}</span>
@@ -360,15 +380,22 @@
 		>
 
 		<template v-else-if="field.type === 'select'">
-			<Textarea
-				v-if="custom"
-				:model-value="optionsText ?? options.join('\n')"
-				:data-testid="`options-${field.id}`"
-				:aria-label="t('editor.options')"
-				:placeholder="t('editor.options')"
-				@update:model-value="optionsText = $event ?? ''"
-				@blur="setOptions"
-			/>
+			<template v-if="custom">
+				<label class="mt-1 flex flex-col gap-1">
+					<span class="text-sm font-medium">{{
+						t('editor.options')
+					}}</span>
+					<Textarea
+						:model-value="optionsText ?? options.join('\n')"
+						:data-testid="`options-${field.id}`"
+						@update:model-value="optionsText = $event ?? ''"
+						@blur="setOptions"
+					/>
+				</label>
+				<span class="mt-1 text-sm font-medium" aria-hidden="true">{{
+					t('editor.fieldValue')
+				}}</span>
+			</template>
 			<NativeSelect
 				:model-value="text"
 				:items="selectItems"
@@ -408,12 +435,9 @@
 
 		<div v-else-if="field.type === 'url'" class="flex flex-wrap gap-3">
 			<div class="flex min-w-48 flex-[3] flex-col gap-1">
-				<span
-					v-if="labelled"
-					class="text-sm font-medium"
-					aria-hidden="true"
-					>{{ label }}</span
-				>
+				<span class="text-sm font-medium" aria-hidden="true">{{
+					labelled ? label : t('editor.fieldValue')
+				}}</span>
 				<Input
 					:model-value="text"
 					:type="field.match === 'regex' ? 'text' : 'url'"
@@ -425,12 +449,9 @@
 				/>
 			</div>
 			<div class="flex min-w-52 flex-[2] flex-col gap-1">
-				<span
-					v-if="labelled"
-					class="text-sm font-medium"
-					aria-hidden="true"
-					>{{ t('editor.match') }}</span
-				>
+				<span class="text-sm font-medium" aria-hidden="true">{{
+					t('editor.match')
+				}}</span>
 				<NativeSelect
 					:model-value="field.match ?? 'domain'"
 					:items="matchItems"

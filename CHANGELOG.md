@@ -42,8 +42,14 @@ All notable changes to WireVault are documented here. The format follows
   folders in the target vault. Collections are not part of the export, so neither
   are old folders for entries of shared vaults, once they became collections.
 - The search sits in the middle of the header, with the button for a new entry
-  in it. The list of entries has icons for search, sorting and the filter by
-  type, which moved there from the sidebar and works within a vault or folder.
+  in it. The list of entries has icons for search, sorting and the filter by type
+  and tag, which moved there from the sidebar and works within a vault or folder.
+- An empty vault or folder offers buttons for a new entry and a new folder, and a
+  new vault opens right after it was created.
+- The actions for several entries are buttons; a dialog asks for the folder, the
+  vault or the collection.
+- The attachments of an entry have a card with a visible area to drop files.
+- Folder, tags, added fields and the options of a choice have visible labels.
 - An organisation in the sidebar can be chosen: it shows the entries of all its
   vaults.
 - The list shows the check boxes on hover, or all of them once an entry is
