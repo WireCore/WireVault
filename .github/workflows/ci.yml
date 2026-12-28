@@ -142,7 +142,8 @@ jobs:
               with:
                   tool: cargo-audit
             # Covers the whole Cargo.lock, the desktop app's Tauri tree included.
-            - run: cargo audit
+            # Exceptions: scripts/cargo-audit.mjs.
+            - run: node scripts/cargo-audit.mjs
 
     # On every run: lint needs the built package too.
     wasm:

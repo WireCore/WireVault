@@ -84,7 +84,7 @@ Tags that `publish` sets, the same on `wirecore/wirevault` and
 and `0.1`). There is no `latest` and no floating major tag while the major
 version is 0.
 
-### npm audit exceptions
+### Audit exceptions
 
 The `audit` job runs `node scripts/audit.mjs` (`npm audit --omit=dev`) and
 fails on every high or critical advisory that is not on the allowlist in that
@@ -93,6 +93,11 @@ reason and an expiry date; an expired entry fails the job, an entry that no
 longer matches anything only warns and should be removed. Add an entry only
 after reviewing why the advisory does not apply, and give it a date by which
 the real fix (upgrade) is due.
+
+The `rust` job does the same for `Cargo.lock` with
+`node scripts/cargo-audit.mjs` (`cargo audit`). There every vulnerability
+blocks, whatever its severity, and an entry holds for one major version of the
+crate only (`RUSTSEC-…:crate@major`).
 
 ## CLI image and binary
 
