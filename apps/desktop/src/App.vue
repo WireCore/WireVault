@@ -4,8 +4,10 @@
 	import {
 		ConfirmDialog,
 		LocaleProvider,
+		RecipesProvider,
 		Toaster,
 	} from '@wirecore/wirelayer-vue';
+	import { recipes } from '@web/recipes';
 	import RecoveryBanner from '@web/components/vault/RecoveryBanner.vue';
 	import AgentApproval from './agent/AgentApproval.vue';
 	import IpcApproval from './ipc/IpcApproval.vue';
@@ -26,15 +28,17 @@
 
 <template>
 	<LocaleProvider :locale="locale">
-		<ConnectView v-if="session.state !== 'connected'" />
-		<template v-else>
-			<RecoveryBanner />
-			<DesktopBanners />
-			<RouterView />
-		</template>
-		<AgentApproval />
-		<IpcApproval />
-		<ConfirmDialog />
-		<Toaster />
+		<RecipesProvider :recipes="recipes">
+			<ConnectView v-if="session.state !== 'connected'" />
+			<template v-else>
+				<RecoveryBanner />
+				<DesktopBanners />
+				<RouterView />
+			</template>
+			<AgentApproval />
+			<IpcApproval />
+			<ConfirmDialog />
+			<Toaster />
+		</RecipesProvider>
 	</LocaleProvider>
 </template>

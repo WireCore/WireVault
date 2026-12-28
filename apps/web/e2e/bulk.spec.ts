@@ -106,6 +106,18 @@ test('two items picked with Ctrl+click move into the org vault and still open af
 	await row(a, MOVE_A).click({ modifiers: ['ControlOrMeta'] });
 	await row(a, MOVE_B).click({ modifiers: ['ControlOrMeta'] });
 	await expect(a.getByTestId('bulk-count')).toHaveText('2 items selected');
+	// Shift+click on a box picks the range from there, in every browser.
+	const box = (title: string) =>
+		a
+			.getByRole('listitem')
+			.filter({ hasText: title })
+			.locator('label:has([data-testid=item-pick])');
+	await box(MOVE_A).click();
+	await box(MOVE_B).click();
+	await expect(a.getByTestId('bulk-count')).toHaveText('');
+	await box(MOVE_A).click();
+	await box(MOVE_B).click({ modifiers: ['Shift'] });
+	await expect(a.getByTestId('bulk-count')).toHaveText('2 items selected');
 	await shot(a, 'bulk-selection');
 	await a.getByTestId('bulk-vault').selectOption(vaultId);
 	await expect

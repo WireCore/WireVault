@@ -109,7 +109,7 @@ test('the admin creates the organisation, the team Ops with a vault, and the pro
 	await a.getByRole('tab', { name: 'Teams' }).click();
 	await a.getByTestId('team-create-name').fill(TEAM);
 	await a.getByTestId('team-create').click();
-	await expect(a.getByTestId('team-name')).toHaveText(TEAM);
+	await expect(a.getByRole('dialog', { name: TEAM })).toBeVisible();
 	await a.getByRole('button', { name: 'Done', exact: true }).click();
 	const teams = (await (
 		await a.request.get(`/api/v1/orgs/${orgId}/teams`)

@@ -101,18 +101,9 @@
 	<Dialog :open="true" @update:open="$event || emit('close')">
 		<DialogContent
 			:title="team.kind === 'all' ? t('teams.allMembers') : team.name"
-			hide-title
 			size="lg"
 		>
 			<div class="flex flex-col gap-4">
-				<h2
-					class="m-0 text-lg font-semibold tracking-tight [overflow-wrap:anywhere]"
-					data-testid="team-name"
-				>
-					{{
-						team.kind === 'all' ? t('teams.allMembers') : team.name
-					}}
-				</h2>
 				<Alert v-if="error" status="danger" data-testid="team-error">{{
 					error
 				}}</Alert>

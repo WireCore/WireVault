@@ -453,7 +453,7 @@ export async function openTeam(page: Page, org: string, team: string) {
 		.filter({ hasText: team })
 		.getByTestId(/^team-open-/)
 		.click();
-	await expect(page.getByTestId('team-name')).toHaveText(team);
+	await expect(page.getByRole('dialog', { name: team })).toBeVisible();
 }
 // Org page, then the org list, then the vault.
 export async function backToVault(page: Page) {

@@ -109,6 +109,9 @@ At every sign-in WireVault reads the `wc` claim of the verified ID token:
 5. Otherwise the contract is applied, one company at a time
    ([Reconciliation](#reconciliation-at-sign-in)).
 
+The account picture (`wc.images.account`) is taken over at every such sign-in and
+shown instead of the initials.
+
 A refusal sends the browser to `/login?wc_error=<reason>`, and the login
 page shows a text for it. The reasons are the keys of VERTRAG 6.3
 (`no_grant`, `mfa_required`, `account_suspended`, `subscription_required`,

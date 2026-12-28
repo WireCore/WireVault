@@ -3,3 +3,10 @@
 @import '@wirecore/wirelayer-vue/fonts.css';
 /* Tailwind scans apps/web only; the shared components live outside it. */
 @source '../../../packages/ui/src';
+
+/* Tailwind leaves plain buttons with the arrow. */
+@layer base {
+	button:not(:disabled) {
+		cursor: pointer;
+	}
+}

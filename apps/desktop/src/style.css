@@ -4,3 +4,10 @@
 /* Tailwind scans apps/desktop only; the pages and shared components live outside it. */
 @source '../../web/src';
 @source '../../../packages/ui/src';
+
+/* Tailwind leaves plain buttons with the arrow. */
+@layer base {
+	button:not(:disabled) {
+		cursor: pointer;
+	}
+}

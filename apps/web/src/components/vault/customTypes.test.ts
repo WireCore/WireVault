@@ -546,6 +546,7 @@ test('the search never finds templates or collections', async () => {
 		record: { kind: 'collection', name: 'Switchboard' },
 	});
 	await mountVault();
+	await click('[data-testid=search-toggle]');
 	const search = async (value: string) => {
 		const input = q<HTMLInputElement>('input[type=search]')!;
 		input.value = value;

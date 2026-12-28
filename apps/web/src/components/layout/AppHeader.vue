@@ -85,12 +85,15 @@
 </script>
 
 <template>
-	<div class="flex min-h-14 min-w-0 flex-1 items-center gap-3 pe-4">
-		<!-- 420 px: the search field's width in the boards. -->
+	<!-- The search sits in the middle; on narrow screens it takes the room the
+	buttons leave. 420 px: the search field's width in the boards. -->
+	<div
+		class="grid min-h-14 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 pe-4 md:grid-cols-[minmax(0,1fr)_minmax(0,420px)_minmax(0,1fr)]"
+	>
 		<Button
 			variant="outline"
 			:leading-icon="Search"
-			class="h-9 min-w-0 max-w-[420px] flex-1 justify-start font-normal text-muted"
+			class="h-9 w-full min-w-0 justify-start font-normal text-muted md:col-start-2"
 			data-testid="quick-search"
 			@click="searchOpen = true"
 			><span class="min-w-0 flex-1 truncate text-start">{{
@@ -98,33 +101,37 @@
 			}}</span
 			><Kbd hotkey="mod+k" class="max-sm:hidden"
 		/></Button>
-		<span class="flex-1" />
-		<Button
-			variant="text"
-			size="sm"
-			:leading-icon="Lock"
-			data-testid="lock"
-			@click="vault.lock()"
-			><span class="max-sm:sr-only">{{ t('vault.lock') }}</span></Button
-		>
-		<Menu
-			:items="accountMenu"
-			placement="bottom-end"
-			:link-as="RouterLink"
-			@select="account"
-		>
-			<Avatar
-				as="button"
-				:name="
-					email
-						? t('layout.account', { name: email })
-						: t('layout.accountUnknown')
-				"
-				:initials="email.slice(0, 1).toUpperCase() || undefined"
+		<div class="flex items-center gap-3 justify-self-end">
+			<Button
+				variant="text"
 				size="sm"
-				data-testid="account-menu"
-			/>
-		</Menu>
+				:leading-icon="Lock"
+				data-testid="lock"
+				@click="vault.lock()"
+				><span class="max-sm:sr-only">{{
+					t('vault.lock')
+				}}</span></Button
+			>
+			<Menu
+				:items="accountMenu"
+				placement="bottom-end"
+				:link-as="RouterLink"
+				@select="account"
+			>
+				<Avatar
+					as="button"
+					:name="
+						email
+							? t('layout.account', { name: email })
+							: t('layout.accountUnknown')
+					"
+					:initials="email.slice(0, 1).toUpperCase() || undefined"
+					size="sm"
+					:src="session.user?.image ?? undefined"
+					data-testid="account-menu"
+				/>
+			</Menu>
+		</div>
 		<CommandPalette
 			v-model:open="searchOpen"
 			:items="commands"

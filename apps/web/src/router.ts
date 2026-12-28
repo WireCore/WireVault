@@ -92,6 +92,11 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
 				component: () => import('./views/HealthView.vue'),
 			},
 			{
+				path: '/generator',
+				name: 'generator',
+				component: () => import('./views/GeneratorView.vue'),
+			},
+			{
 				path: '/duplicates',
 				name: 'duplicates',
 				component: () => import('./views/DuplicatesView.vue'),

@@ -6,11 +6,30 @@ All notable changes to WireVault are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A page with a generator for passwords, passphrases and user names (a random
+  word, a plus-addressed or a catch-all email address) in the web and the
+  desktop app. The last 20 values stay in memory until the vault locks.
+- Vaults can have a picture. It is encrypted with the key of the vault.
+- The account picture from WireCloud is shown instead of the initials.
+
 ### Changed
+
+- The search sits in the middle of the header, and the list of entries has
+  icons for search, sorting and a new entry.
+- Dialogs show their title in the header row, next to the close button.
 
 - The desktop app and the browser extension carry the WireVault logo as their
   icon instead of the placeholder padlock.
 - The web app shows the logo in the browser tab.
+
+### Fixed
+
+- Changing the type of an entry no longer keeps the empty fields of the old
+  type.
+- An empty vault shows its welcome in the middle, and "Create the first entry"
+  asks for the type.
 
 ### Security
 

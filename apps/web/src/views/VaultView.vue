@@ -1,5 +1,12 @@
 <script setup lang="ts">
-	import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+	import {
+		computed,
+		nextTick,
+		onMounted,
+		onUnmounted,
+		ref,
+		watch,
+	} from 'vue';
 	import { storeToRefs } from 'pinia';
 	import { useI18n } from 'vue-i18n';
 	import {
@@ -8,15 +15,25 @@
 		useRoute,
 		useRouter,
 	} from 'vue-router';
-	import { Plus, Trash2, Users, Vault } from '@lucide/vue';
+	import {
+		ArrowDownUp,
+		Plus,
+		Search,
+		Trash2,
+		Users,
+		Vault,
+	} from '@lucide/vue';
 	import {
 		Alert,
 		Badge,
 		Button,
 		EmptyState,
+		IconButton,
 		Input,
-		NativeSelect,
+		Menu,
+		Tooltip,
 		confirm,
+		type MenuEntry,
 	} from '@wirecore/wirelayer-vue';
 	import AppFrame from '../components/layout/AppFrame.vue';
 	import { useNavStore } from '../components/layout/nav';
@@ -147,6 +164,11 @@
 			: undefined
 	);
 
+	// The picture of a private vault can be changed, too.
+	const editable = computed(
+		() => chosen.value?.role === 'manage' && !chosen.value.suspended
+	);
+
 	const chosenOrg = computed(
 		() => orgs.orgs.find((o) => o.id === chosen.value?.orgId)?.name ?? ''
 	);
@@ -199,16 +221,35 @@
 		return typeof id === 'string' ? items.items.get(id) : undefined;
 	});
 
-	const sortItems = computed(() =>
-		(
-			[
-				['name', 'sortName'],
-				['modified', 'sortModified'],
-				['created', 'sortCreated'],
-				['lastUsed', 'sortLastUsed'],
-			] as const
-		).map(([value, key]) => ({ value, label: t(`vault.${key}`) }))
-	);
+	const sortMenu = computed<MenuEntry[]>(() => [
+		{
+			type: 'radio',
+			name: 'sort',
+			label: t('vault.sortBy'),
+			value: sort.value,
+			items: (
+				[
+					['name', 'sortName'],
+					['modified', 'sortModified'],
+					['created', 'sortCreated'],
+					['lastUsed', 'sortLastUsed'],
+				] as const
+			).map(([value, key]) => ({
+				value,
+				label: t(`vault.${key}`),
+				closeOnSelect: true,
+			})),
+		},
+	]);
+	// The list's search field: open on demand, closing it ends the search.
+	const searching = ref(false);
+	const searchRow = ref<HTMLElement>();
+	async function toggleSearch() {
+		searching.value = !searching.value;
+		query.value = '';
+		await nextTick();
+		searchRow.value?.querySelector('input')?.focus();
+	}
 
 	// Closes the editor unless it holds changes the user wants to keep.
 	async function closeEditor() {
@@ -484,7 +525,13 @@
 					<div
 						class="flex min-h-[52px] items-center justify-between gap-2 ps-4 pe-2"
 					>
-						<div class="flex min-w-0 items-baseline gap-2">
+						<img
+							v-if="chosen?.icon"
+							:src="chosen.icon"
+							alt=""
+							class="size-6 shrink-0 rounded-md object-cover"
+						/>
+						<div class="flex min-w-0 flex-1 items-baseline gap-2">
 							<h1
 								class="truncate text-base font-semibold tracking-tight"
 								:title="heading"
@@ -495,13 +542,45 @@
 								entries.length
 							}}</span>
 						</div>
-						<NativeSelect
-							v-model="sort"
-							data-testid="sort"
-							class="w-40 shrink-0"
-							:items="sortItems"
-							:aria-label="t('vault.sortBy')"
-						/>
+						<div class="flex shrink-0 items-center gap-1">
+							<Tooltip :content="t('vault.search')">
+								<IconButton
+									:icon="Search"
+									:label="t('vault.search')"
+									variant="text"
+									size="sm"
+									data-testid="search-toggle"
+									:aria-expanded="searching"
+									@click="toggleSearch"
+								/>
+							</Tooltip>
+							<Menu
+								:items="sortMenu"
+								placement="bottom-end"
+								@value-change="
+									(_, value) => (sort = value as Sort)
+								"
+							>
+								<IconButton
+									:icon="ArrowDownUp"
+									:label="t('vault.sortBy')"
+									:title="t('vault.sortBy')"
+									variant="text"
+									size="sm"
+									data-testid="sort"
+								/>
+							</Menu>
+							<Tooltip :content="t('editor.newItem')">
+								<IconButton
+									:icon="Plus"
+									:label="t('editor.newItem')"
+									size="sm"
+									data-testid="new-item"
+									:disabled="!target"
+									@click="chooserOpen = true"
+								/>
+							</Tooltip>
+						</div>
 					</div>
 					<div
 						v-if="chosen"
@@ -520,6 +599,19 @@
 									t('vault.ownedBy', { org: chosenOrg })
 								}}</span
 							>
+							<Button
+								v-if="editable"
+								variant="text"
+								size="sm"
+								data-testid="vault-rename"
+								@click="
+									vaultDialog = {
+										mode: 'rename',
+										open: true,
+									}
+								"
+								>{{ t('vault.rename') }}</Button
+							>
 							<template v-if="managed">
 								<Button
 									variant="secondary"
@@ -528,18 +620,6 @@
 									data-testid="vault-share"
 									@click="shareOpen = true"
 									>{{ t('vault.share.button') }}</Button
-								>
-								<Button
-									variant="text"
-									size="sm"
-									data-testid="vault-rename"
-									@click="
-										vaultDialog = {
-											mode: 'rename',
-											open: true,
-										}
-									"
-									>{{ t('vault.rename') }}</Button
 								>
 								<Button
 									variant="text"
@@ -574,23 +654,14 @@
 							{{ t('vault.rotationBody') }}</Alert
 						>
 					</div>
-					<div class="flex flex-wrap items-center gap-2 px-4">
+					<div v-if="searching" ref="searchRow" class="px-4">
 						<Input
 							v-model="query"
 							type="search"
 							:aria-label="t('vault.search')"
 							:placeholder="t('vault.search')"
-							class="min-w-0 basis-40 grow"
+							@keydown.esc="toggleSearch"
 						/>
-						<Button
-							variant="primary"
-							:leading-icon="Plus"
-							data-testid="new-item"
-							class="shrink-0"
-							:disabled="!target"
-							@click="chooserOpen = true"
-							>{{ t('editor.newItem') }}</Button
-						>
 					</div>
 					<div
 						v-if="
@@ -632,7 +703,10 @@
 							>
 						</template>
 					</EmptyState>
-					<div v-if="selectable" class="px-4">
+					<div
+						v-if="selectable"
+						:class="pickedVisible.length ? 'px-4' : 'sr-only'"
+					>
 						<BulkBar ref="bulk" :ids="pickedVisible" />
 					</div>
 					<ItemList
@@ -647,7 +721,10 @@
 						@purge="unreadableAction('purge', $event)"
 					/>
 				</section>
-				<section class="min-w-0" :class="{ 'p-4 lg:p-6': !editing }">
+				<section
+					class="flex min-w-0 flex-col"
+					:class="{ 'p-4 lg:p-6': !editing }"
+				>
 					<ItemEditor
 						v-if="editing"
 						ref="editor"
@@ -669,7 +746,7 @@
 						:description="t('vault.welcomeBody')"
 						:icon="Vault"
 						:heading-level="2"
-						class="mx-auto my-16 max-w-xl"
+						class="m-auto max-w-xl max-lg:my-16"
 						data-testid="vault-welcome"
 					>
 						<template #actions>
@@ -687,7 +764,7 @@
 									variant="primary"
 									:disabled="!target"
 									data-testid="welcome-new"
-									@click="startNew('login')"
+									@click="chooserOpen = true"
 									>{{ t('vault.welcomeNew') }}</Button
 								>
 								<Button

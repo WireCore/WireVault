@@ -1,7 +1,7 @@
 <script setup lang="ts">
 	import { computed, onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { Alert, Button } from '@wirecore/wirelayer-vue';
+	import { Alert, Button, Checkbox } from '@wirecore/wirelayer-vue';
 	import type { FieldJs, ItemJs } from '@wirevault/core-wasm';
 	import {
 		findDuplicates,
@@ -309,25 +309,13 @@
 								entry(id) ? subtitle(entry(id)!.item) : ''
 							}}</span>
 						</label>
-						<label
+						<Checkbox
 							v-if="keeperOf(g) !== id"
-							class="flex items-center gap-2 text-sm"
+							data-testid="duplicate-include"
+							:checked="!skipped.get(keyOf(g))?.has(id)"
+							@update:checked="toggle(g, id, $event)"
+							>{{ t('duplicates.include') }}</Checkbox
 						>
-							<input
-								type="checkbox"
-								data-testid="duplicate-include"
-								:checked="!skipped.get(keyOf(g))?.has(id)"
-								@change="
-									toggle(
-										g,
-										id,
-										($event.target as HTMLInputElement)
-											.checked
-									)
-								"
-							/>
-							{{ t('duplicates.include') }}
-						</label>
 					</div>
 				</fieldset>
 				<div>

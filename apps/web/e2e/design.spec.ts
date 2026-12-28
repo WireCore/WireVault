@@ -608,7 +608,7 @@ test('organisations: list, members, teams, policies, audit, invitation', async (
 	await page.getByRole('tab', { name: 'Teams' }).click();
 	await page.getByTestId('team-create-name').fill('Betrieb');
 	await page.getByTestId('team-create').click();
-	await expect(page.getByTestId('team-name')).toHaveText('Betrieb');
+	await expect(page.getByRole('dialog', { name: 'Betrieb' })).toBeVisible();
 	await boardShot('Team-bearbeiten');
 	await page.getByRole('button', { name: 'Fertig', exact: true }).click();
 	await boardShot('Org-Teams');

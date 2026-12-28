@@ -215,6 +215,8 @@ test('search finds shared items among the own ones with a "shared" badge; other 
 	putShared('Mail server');
 	put('v1', 'Bank');
 	await mountVault();
+	q('[data-testid=search-toggle]')!.click();
+	await flushPromises();
 	const search = q<HTMLInputElement>('input[type=search]')!;
 	search.value = 'mail';
 	search.dispatchEvent(new Event('input', { bubbles: true }));

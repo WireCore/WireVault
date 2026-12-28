@@ -118,9 +118,9 @@
 		"groupPrivate": "Privat",
 		"newVault": "Tresor anlegen",
 		"newVaultHint": "Lässt sich später ändern. Der Name ist verschlüsselt, der Server sieht ihn nicht.",
-		"renameVault": "Tresor umbenennen",
+		"renameVault": "Tresor bearbeiten",
 		"vaultName": "Name des Tresors",
-		"rename": "Umbenennen",
+		"rename": "Bearbeiten",
 		"deleteVaultTitle": "Diesen Tresor löschen?",
 		"deleteVaultBody": "Der Tresor „{name}“ und alle seine Einträge werden für alle gelöscht, die Zugriff haben.",
 		"roles": {
@@ -157,7 +157,11 @@
 		"codesWarningTitle": "Du siehst diese Codes nur jetzt",
 		"wrongPasswordTitle": "Nicht das Login-Passwort",
 		"wrongPasswordHint": "Hier brauchst du das Master-Passwort, das deinen Tresor verschlüsselt.",
-		"recoverNote": "Der Code ist danach verbraucht. Die übrigen gelten weiter."
+		"recoverNote": "Der Code ist danach verbraucht. Die übrigen gelten weiter.",
+		"icon": "Bild des Tresors",
+		"iconChoose": "Bild auswählen",
+		"iconRemove": "Bild entfernen",
+		"iconUnreadable": "Diese Datei lässt sich nicht als Bild lesen. Nimm ein PNG, JPEG oder WebP."
 	},
 	"itemShare": {
 		"button": "Eintrag teilen",
@@ -1442,5 +1446,15 @@
 			"certificate": "Zertifikat, Schlüssel, Kette",
 			"kubeconfig": "Kontext und Konfigurationsdatei"
 		}
+	},
+	"generatorPage": {
+		"nav": "Generator",
+		"title": "Generator",
+		"subtitle": "Erzeuge Passwörter, Passphrasen und Benutzernamen, ohne einen Eintrag anzulegen. Alles entsteht auf diesem Gerät.",
+		"copy": "Kopieren",
+		"history": "Verlauf",
+		"historyHint": "Kopierte und ersetzte Werte. Beim Sperren wird der Verlauf gelöscht.",
+		"historyEmpty": "Noch nichts erzeugt.",
+		"clear": "Leeren"
 	}
 }

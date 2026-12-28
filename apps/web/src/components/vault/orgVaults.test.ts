@@ -259,7 +259,7 @@ test('choosing a vault shows only its items; "create vault" makes an org vault',
 	await click('[data-testid=vault-new-o1]');
 	await type('[data-testid=vault-name]', ' Fresh ');
 	await click('[data-testid=vault-submit]');
-	expect(create).toHaveBeenCalledWith('Fresh', 'o1');
+	expect(create).toHaveBeenCalledWith('Fresh', 'o1', null);
 });
 
 test('a failed vault creation shows the error and keeps the dialog', async () => {
@@ -372,7 +372,7 @@ test('renaming and deleting an org vault go through the store', async () => {
 		vaultInfo({ id: 'v2', name: 'Team', orgId: 'o1' }),
 	];
 	setOrgs([orgInfo('o1')]);
-	const rename = vi.spyOn(useItemsStore(), 'renameVault').mockResolvedValue();
+	const rename = vi.spyOn(useItemsStore(), 'updateVault').mockResolvedValue();
 	const del = vi.spyOn(useItemsStore(), 'deleteVault').mockResolvedValue();
 	await mountVault();
 	await click('[data-testid=vault-v2]');
@@ -384,12 +384,26 @@ test('renaming and deleting an org vault go through the store', async () => {
 	).toBe('Team');
 	await type('[data-testid=vault-name]', 'Crew');
 	await click('[data-testid=vault-submit]');
-	expect(rename).toHaveBeenCalledWith('v2', 'Crew');
+	expect(rename).toHaveBeenCalledWith('v2', { name: 'Crew' });
 	ui.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
 	await click('[data-testid=vault-delete]');
 	expect(del).not.toHaveBeenCalled();
 	await click('[data-testid=vault-delete]');
 	expect(del).toHaveBeenCalledWith('v2');
+});
+
+test('the picture of a vault is changed and removed; a private vault keeps its name', async () => {
+	const png = 'data:image/png;base64,AAAA';
+	useItemsStore().vaults = [vaultInfo({ icon: png })];
+	const update = vi.spyOn(useItemsStore(), 'updateVault').mockResolvedValue();
+	await mountVault();
+	await click('[data-testid=vault-v1]');
+	expect(q<HTMLImageElement>('[data-testid=vault-v1] img')!.src).toBe(png);
+	await click('[data-testid=vault-rename]');
+	expect(q('[data-testid=vault-name]')).toBeNull();
+	await click('[data-testid=vault-icon-remove]');
+	await click('[data-testid=vault-submit]');
+	expect(update).toHaveBeenCalledWith('v1', { icon: null });
 });
 
 // --- share dialog ----------------------------------------------------------

@@ -117,7 +117,7 @@ test('A creates a team with B and an org vault with an item and one changed vers
 	await openOrg(a, ORG, 'Teams');
 	await a.getByTestId('team-create-name').fill(TEAM);
 	await a.getByTestId('team-create').click();
-	await expect(a.getByTestId('team-name')).toHaveText(TEAM);
+	await expect(a.getByRole('dialog', { name: TEAM })).toBeVisible();
 	await addToTeam(a, GUEST);
 	await shot(a, 'team');
 	await a.getByRole('button', { name: 'Done', exact: true }).click();

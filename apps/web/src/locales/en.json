@@ -118,9 +118,9 @@
 		"groupPrivate": "Private",
 		"newVault": "Create vault",
 		"newVaultHint": "You can change it later. The name is encrypted; the server cannot see it.",
-		"renameVault": "Rename vault",
+		"renameVault": "Edit vault",
 		"vaultName": "Vault name",
-		"rename": "Rename",
+		"rename": "Edit",
 		"deleteVaultTitle": "Delete this vault?",
 		"deleteVaultBody": "The vault \"{name}\" and all its items are deleted for everyone who has access.",
 		"roles": {
@@ -157,7 +157,11 @@
 		"codesWarningTitle": "You only see these codes now",
 		"wrongPasswordTitle": "Not the login password",
 		"wrongPasswordHint": "Here you need the master password that encrypts your vault.",
-		"recoverNote": "The code is used up afterwards. The others stay valid."
+		"recoverNote": "The code is used up afterwards. The others stay valid.",
+		"icon": "Picture of the vault",
+		"iconChoose": "Choose a picture",
+		"iconRemove": "Remove the picture",
+		"iconUnreadable": "This file cannot be read as an image. Use a PNG, JPEG or WebP."
 	},
 	"itemShare": {
 		"button": "Share item",
@@ -1442,5 +1446,15 @@
 			"certificate": "Certificate, key, chain",
 			"kubeconfig": "Context and config file"
 		}
+	},
+	"generatorPage": {
+		"nav": "Generator",
+		"title": "Generator",
+		"subtitle": "Generate passwords, passphrases and user names without creating an item. Everything is made on this device.",
+		"copy": "Copy",
+		"history": "History",
+		"historyHint": "Values you copied or replaced. Locking deletes the history.",
+		"historyEmpty": "Nothing generated yet.",
+		"clear": "Clear"
 	}
 }

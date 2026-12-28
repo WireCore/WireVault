@@ -292,7 +292,18 @@
 			"entropy": "About {bits} bits of entropy",
 			"invalid": "These options are not valid.",
 			"again": "Generate again",
-			"apply": "Use this"
+			"apply": "Use this",
+			"username": "User name",
+			"kind": "Kind",
+			"kinds": {
+				"word": "Random word",
+				"plus": "Plus-addressed email (name+random{'@'}…)",
+				"catchAll": "Catch-all address of your own domain"
+			},
+			"email": "Email address",
+			"domain": "Domain",
+			"needsEmail": "Enter your email address.",
+			"needsDomain": "Enter your domain."
 		}
 	},
 	"types": {

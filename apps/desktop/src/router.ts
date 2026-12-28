@@ -37,6 +37,11 @@ export function createDesktopRouter(
 				component: () => import('@web/views/HealthView.vue'),
 			},
 			{
+				path: '/generator',
+				name: 'generator',
+				component: () => import('@web/views/GeneratorView.vue'),
+			},
+			{
 				path: '/duplicates',
 				name: 'duplicates',
 				component: () => import('@web/views/DuplicatesView.vue'),

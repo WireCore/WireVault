@@ -22,6 +22,7 @@ vi.mock('@wirevault/client/crypto/cryptoApi', () => ({ cryptoApi: crypto }));
 vi.mock('../../lib/authClient', () => ({ authClient: {} }));
 vi.mock('@wirevault/client/lib/keysApi', () => ({}));
 
+import { Menu } from '@wirecore/wirelayer-vue';
 import VaultView from '../../views/VaultView.vue';
 import { appHostKey, type AppHost } from '../../host';
 import SuspendedOrgAlert from '../org/SuspendedOrgAlert.vue';
@@ -128,8 +129,11 @@ async function accountMenuText(w: ReturnType<typeof mount>) {
 	await flushPromises();
 	return document.body.querySelector('[role=menu]')?.textContent ?? '';
 }
-const search = (w: ReturnType<typeof mount>, text: string) =>
-	w.get('input[type=search]').setValue(text);
+async function search(w: ReturnType<typeof mount>, text: string) {
+	if (!w.find('input[type=search]').exists())
+		await w.get('[data-testid=search-toggle]').trigger('click');
+	await w.get('input[type=search]').setValue(text);
+}
 
 beforeEach(() => {
 	counter = 0;
@@ -223,9 +227,12 @@ test('sort by name, modified, created and last used', async () => {
 		meta: { lastUsedAt: '2026-04-01T00:00:00Z' },
 	});
 	const { wrapper } = await mountVault();
-	const sort = wrapper.get('select[data-testid=sort]');
+	const sort = wrapper
+		.findAllComponents(Menu)
+		.find((m) => m.find('[data-testid=sort]').exists())!;
 	const order = async (value: string) => {
-		await sort.setValue(value);
+		sort.vm.$emit('value-change', 'sort', value);
+		await flushPromises();
 		return titles(wrapper);
 	};
 	expect(await order('name')).toEqual(['Alpha', 'Bravo', 'Charlie']);
@@ -716,6 +723,26 @@ test('an empty vault welcomes with import, a first item and the extension; the t
 	expect(wrapper.find('[data-testid=new-item]').exists()).toBe(true);
 	// The list has no second "nothing here" on top of it.
 	expect(wrapper.text()).not.toContain(en.vault.empty);
+});
+
+test('the first item of an empty vault starts with the type chooser', async () => {
+	const { wrapper } = await mountVault();
+	await wrapper.get('[data-testid=welcome-new]').trigger('click');
+	await flushPromises();
+	expect(
+		document.body.querySelector('[data-testid=type-chooser]')
+	).not.toBeNull();
+});
+
+test('closing the search shows all items again', async () => {
+	put(item('login', 'Mail'));
+	const { wrapper } = await mountVault();
+	expect(wrapper.find('input[type=search]').exists()).toBe(false);
+	await search(wrapper, 'zzzz');
+	expect(titles(wrapper)).toEqual([]);
+	await wrapper.get('[data-testid=search-toggle]').trigger('click');
+	expect(wrapper.find('input[type=search]').exists()).toBe(false);
+	expect(titles(wrapper)).toEqual(['Mail']);
 });
 
 test('the list is titled by its filter, with the number of entries', async () => {

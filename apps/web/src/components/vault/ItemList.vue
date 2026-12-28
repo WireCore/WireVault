@@ -2,7 +2,7 @@
 	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { ShieldAlert, Star } from '@lucide/vue';
-	import { Badge, Button } from '@wirecore/wirelayer-vue';
+	import { Badge, Button, Checkbox } from '@wirecore/wirelayer-vue';
 	import { useHealthStore } from '@wirevault/client/stores/health';
 	import {
 		useItemsStore,
@@ -53,7 +53,6 @@
 		);
 		anchor = next.anchor;
 		emit('update:picked', next.selected);
-		return next.selected;
 	};
 	// Ctrl/Cmd or Shift with a click selects instead of opening.
 	function click(event: MouseEvent, id: string) {
@@ -63,10 +62,14 @@
 		event.preventDefault();
 		pick(id, range ? 'range' : 'toggle');
 	}
-	function check(event: MouseEvent, id: string) {
-		const now = pick(id, event.shiftKey ? 'range' : 'toggle');
-		// The box shows the state, also where a range left it unchanged.
-		(event.target as HTMLInputElement).checked = now.includes(id);
+	// Shift+click on the box: browsers drop it, or its Shift, on the way from
+	// the label to the box.
+	function clickBox(event: MouseEvent, id: string) {
+		if (!event.shiftKey || !(event.target as HTMLElement).closest('label'))
+			return;
+		event.preventDefault();
+		event.stopPropagation();
+		pick(id, 'range');
 	}
 	const links = () => [
 		...(list.value?.querySelectorAll<HTMLElement>('li[data-id] a') ?? []),
@@ -128,6 +131,7 @@
 		class="flex flex-col gap-0.5 px-2 pb-3"
 		@keydown="key"
 	>
+		<!-- Shift+click must not select text. -->
 		<li
 			v-for="entry in entries"
 			:key="entry.id"
@@ -139,10 +143,11 @@
 					entry.id
 				),
 			}"
+			@mousedown.shift="picked && $event.preventDefault()"
+			@click.capture="clickBox($event, entry.id)"
 		>
-			<input
+			<Checkbox
 				v-if="picked"
-				type="checkbox"
 				class="ml-2"
 				data-testid="item-pick"
 				:checked="isPicked.has(entry.id)"
@@ -151,7 +156,7 @@
 						title: entry.item.title || t('vault.untitled'),
 					})
 				"
-				@click="check($event, entry.id)"
+				@update:checked="pick(entry.id, 'toggle')"
 			/>
 			<RouterLink
 				:to="{ name: 'item', params: { id: entry.id } }"

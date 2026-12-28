@@ -12,6 +12,7 @@
 		ArrowLeftRight,
 		Building2,
 		Folder as FolderIcon,
+		KeyRound,
 		Layers,
 		LifeBuoy,
 		Lock,
@@ -185,6 +186,7 @@
 	// without (duplicates, transfer, administration).
 	const pageItems = computed<SidebarNavItem[]>(() => [
 		{ label: t('health.nav'), to: { name: 'health' }, icon: ShieldCheck },
+		{ label: t('generatorPage.nav'), to: '/generator', icon: KeyRound },
 		{ label: t('send.nav'), to: { name: 'sends' }, icon: Send },
 		// Paths: routers without the page (tests) only warn.
 		{ label: t('orgs.nav'), to: '/orgs', icon: Building2 },
@@ -375,7 +377,9 @@
 					<Button
 						size="sm"
 						variant="text"
-						:leading-icon="group.org ? Vault : Lock"
+						:leading-icon="
+							v.icon ? undefined : group.org ? Vault : Lock
+						"
 						:class="[...row(isVault(v.id)), group.org && 'ps-7']"
 						:title="v.name"
 						:data-testid="`vault-${v.id}`"
@@ -383,7 +387,12 @@
 						@click="select({ kind: 'vault', value: v.id })"
 						@dragover="over"
 						@drop="drop($event, 'vault', v.id)"
-						><span class="min-w-0 truncate"
+						><img
+							v-if="v.icon"
+							:src="v.icon"
+							alt=""
+							class="size-5 shrink-0 rounded-[5px] object-cover"
+						/><span class="min-w-0 truncate"
 							>{{ v.name
 							}}<template v-if="!rotating(v) && v.keyStale">
 								({{ t('vault.rotationRecommended') }})</template

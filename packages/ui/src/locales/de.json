@@ -292,7 +292,18 @@
 			"entropy": "Etwa {bits} Bit Entropie",
 			"invalid": "Diese Optionen sind nicht gültig.",
 			"again": "Neu erzeugen",
-			"apply": "Übernehmen"
+			"apply": "Übernehmen",
+			"username": "Benutzername",
+			"kind": "Art",
+			"kinds": {
+				"word": "Zufälliges Wort",
+				"plus": "E-Mail mit Zusatz (name+zufall{'@'}…)",
+				"catchAll": "Catch-all-Adresse der eigenen Domain"
+			},
+			"email": "E-Mail-Adresse",
+			"domain": "Domain",
+			"needsEmail": "Gib deine E-Mail-Adresse ein.",
+			"needsDomain": "Gib deine Domain ein."
 		}
 	},
 	"types": {

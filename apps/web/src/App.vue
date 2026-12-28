@@ -3,8 +3,10 @@
 	import {
 		ConfirmDialog,
 		LocaleProvider,
+		RecipesProvider,
 		Toaster,
 	} from '@wirecore/wirelayer-vue';
+	import { recipes } from './recipes';
 	import RecoveryBanner from './components/vault/RecoveryBanner.vue';
 
 	const { locale } = useI18n();
@@ -12,9 +14,11 @@
 
 <template>
 	<LocaleProvider :locale="locale"
-		><RecoveryBanner />
-		<RouterView />
-		<ConfirmDialog />
-		<Toaster />
+		><RecipesProvider :recipes="recipes"
+			><RecoveryBanner />
+			<RouterView />
+			<ConfirmDialog />
+			<Toaster />
+		</RecipesProvider>
 	</LocaleProvider>
 </template>
