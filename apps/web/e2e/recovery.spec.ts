@@ -43,6 +43,7 @@ import {
 	test,
 	unlock,
 	watchCsp,
+	openShare,
 } from './helpers';
 
 // Three accounts, one organisation with account recovery: A (owner), B (a
@@ -301,7 +302,7 @@ test('A creates the organisation with a shared org vault; B joins as member and 
 	await vaultButton(a, ORG_VAULT).click();
 	await newItem(a, 'login', ORG_ITEM);
 	await save(a);
-	await a.getByTestId('vault-share').click();
+	await openShare(a);
 	await a
 		.getByRole('dialog')
 		.locator('li', { hasText: GUEST })

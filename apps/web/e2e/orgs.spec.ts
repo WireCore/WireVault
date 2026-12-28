@@ -24,6 +24,8 @@ import {
 	test,
 	unlock,
 	watchCsp,
+	expectShareable,
+	openShare,
 } from './helpers';
 
 // Two accounts, one organisation: invitation, org vault, grant, promotion
@@ -153,7 +155,7 @@ test('A creates an org vault with an item and gives B read; B sees the item and 
 	await save(a);
 	await expect(row(a, ITEM)).toBeVisible();
 
-	await a.getByTestId('vault-share').click();
+	await openShare(a);
 	await a
 		.getByRole('dialog')
 		.locator('li', { hasText: GUEST })
@@ -175,7 +177,7 @@ test('A creates an org vault with an item and gives B read; B sees the item and 
 	await expect(b.getByTestId('item-detail')).toBeVisible();
 	await expect(b.getByTestId('edit')).toHaveCount(0);
 	await expect(b.getByTestId('item-more')).toHaveCount(0);
-	await expect(b.getByTestId('vault-share')).toHaveCount(0);
+	await expectShareable(b, false);
 	await shot(b, 'org-read-only');
 	await boardShot(b, 'Nur-lesen');
 });
@@ -217,7 +219,7 @@ test('A promotes B to admin: B waits until A syncs, then sees every org vault; t
 	await begin(b);
 	await expect(vaultButton(b, VAULT_1)).toBeVisible();
 	await vaultButton(b, VAULT_2).click();
-	await expect(b.getByTestId('vault-share')).toBeVisible();
+	await expectShareable(b, true);
 	await shot(b, 'org-admin');
 });
 

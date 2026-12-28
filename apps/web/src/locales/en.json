@@ -103,10 +103,11 @@
 		"lock": "Lock",
 		"untitled": "(untitled)",
 		"leaked": "Password leaked",
-		"typeIn": "{type} in {vault}",
 		"readOnlyTitle": "You can only read this vault",
 		"readOnlyBody": "To change it you need “write”.",
-		"ownedBy": "Vault of {org}",
+		"onlyRead": "Read only",
+		"location": "Location",
+		"deleteVault": "Delete vault",
 		"welcomeTitle": "Your vault is ready",
 		"welcomeBody": "Bring your passwords over from another app or create your first item.",
 		"welcomeImport": "Import items",
@@ -1326,6 +1327,8 @@
 		"leaveView": "Leave"
 	},
 	"bulk": {
+		"start": "Select",
+		"end": "End selection",
 		"label": "Actions for the selection",
 		"pick": "Select “{title}”",
 		"count": "{n} item selected | {n} items selected",

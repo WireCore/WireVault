@@ -20,6 +20,7 @@ import {
 	shot,
 	test,
 	watchCsp,
+	openShare,
 } from './helpers';
 
 // An org collection filled by a member with write access and seen by one with
@@ -172,7 +173,7 @@ test('after a rotation of the vault the assignment is still there', async () => 
 	// after its next sync.
 	await begin(a);
 	await vaultButton(a).click();
-	await a.getByTestId('vault-share').click();
+	await openShare(a);
 	await a
 		.getByRole('dialog')
 		.locator('li', { hasText: THIRD })

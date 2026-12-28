@@ -103,7 +103,7 @@
 			<Button
 				variant="outline"
 				:leading-icon="Search"
-				class="h-9 w-full min-w-0 justify-start pe-12 sm:pe-[7.25rem] font-normal text-muted"
+				class="h-11 w-full min-w-0 justify-start pe-14 sm:pe-36 font-normal text-muted"
 				data-testid="quick-search"
 				@click="searchOpen = true"
 				><span class="min-w-0 flex-1 truncate text-start">{{
@@ -115,7 +115,7 @@
 				:leading-icon="Plus"
 				:title="t('editor.newItem')"
 				variant="primary"
-				size="xs"
+				size="sm"
 				class="absolute end-1.5 top-1.5"
 				data-testid="new-item"
 				:disabled="readOnly"

@@ -19,6 +19,8 @@ import {
 	shot,
 	test,
 	watchCsp,
+	expectShareable,
+	openShare,
 } from './helpers';
 
 // Three accounts, one organisation: a team with a vault, a member added while
@@ -135,7 +137,7 @@ test('A creates a team with B and an org vault with an item and one changed vers
 	await a.getByTestId('value-password').fill(PASSWORD_2);
 	await save(a);
 
-	await a.getByTestId('vault-share').click();
+	await openShare(a);
 	const dialog = a.getByRole('dialog');
 	await dialog.getByTestId('share-role').selectOption('manage');
 	await dialog
@@ -157,7 +159,7 @@ test('A creates a team with B and an org vault with an item and one changed vers
 	await vaultButton(b, VAULT).click();
 	await row(b, ITEM).click();
 	await expect(b.getByTestId('item-detail')).toBeVisible();
-	await expect(b.getByTestId('vault-share')).toBeVisible();
+	await expectShareable(b, true);
 	await shot(b, 'team-vault');
 
 	const sync = await getJson<SyncBody>(a, '/api/v1/sync');

@@ -19,6 +19,7 @@ import {
 	shot,
 	test,
 	vaultLoaded,
+	openShare,
 } from './helpers';
 
 // Screenshots for Phase 7: one per board of docs/design/boards.md that the
@@ -700,7 +701,7 @@ test('sharing, Send, requests and their public pages', async () => {
 	await expect(page.getByTestId('item-share-role')).toBeVisible();
 	await boardShot('Eintrag-teilen');
 	await page.keyboard.press('Escape');
-	await page.getByTestId('vault-share').click();
+	await openShare(page);
 	await expect(page.getByTestId('share-role')).toBeVisible();
 	await boardShot('Tresor-teilen');
 	await page.keyboard.press('Escape');
@@ -780,7 +781,7 @@ test('sharing, Send, requests and their public pages', async () => {
 		.getByRole('button', { name: /Buchhaltung/ })
 		.click();
 	await page.setViewportSize({ width: 360, height: 780 });
-	await page.getByTestId('vault-share').click();
+	await openShare(page);
 	await expect(page.getByTestId('share-role')).toBeVisible();
 	await within(page.getByRole('dialog'));
 	await fits();

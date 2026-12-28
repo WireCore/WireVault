@@ -319,7 +319,8 @@ export async function vaultLoaded(page: Page) {
 export const list = (page: Page) => page.getByRole('list', { name: 'Items' });
 export const row = (page: Page, title: string) =>
 	list(page).getByRole('link', { name: title });
-// A reload locks the vault: the key lives in memory only.
+// A reload locks the vault: the suites run without the service worker that
+// hands the key over (`serviceWorkers`, playwright.config.ts).
 export async function reopen(page: Page) {
 	await page.reload();
 	await unlock(page, MASTER_PASSWORD);
@@ -328,7 +329,11 @@ export async function reopen(page: Page) {
 // which also fulfils key requests and sets up recovery wraps.
 export async function begin(page: Page, password = MASTER_PASSWORD) {
 	await page.goto('/');
-	await unlock(page, password);
+	// Open already if the page before handed the key over (lib/handover.ts):
+	// the extension's suites, whose browser needs its service workers.
+	const locked = page.getByLabel('Master password', { exact: true });
+	await expect(locked.or(page.locator('[data-loaded="true"]'))).toBeVisible();
+	if (await locked.isVisible()) await unlock(page, password);
 }
 export async function newItem(page: Page, type: string, title: string) {
 	await page.getByTestId('new-item').click();
@@ -482,9 +487,25 @@ export async function allMembersKey(
 	await begin(page);
 }
 
+// The menu of the open list or vault: its entries by `data-value`.
+export async function vaultMenu(page: Page, value: string) {
+	await page.getByTestId('list-more').click();
+	const menu = page.getByRole('menu');
+	await expect(menu).toBeVisible();
+	return menu.locator(`[data-value="${value}"]`);
+}
+// Whether the open vault can be shared, by its menu.
+export async function expectShareable(page: Page, shareable: boolean) {
+	await expect(await vaultMenu(page, 'share')).toHaveCount(shareable ? 1 : 0);
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('menu')).toHaveCount(0);
+}
+export const openShare = async (page: Page) =>
+	(await vaultMenu(page, 'share')).click();
+
 // Gives `email` access to the open org vault with `role`.
 export async function share(page: Page, email: string, role: string) {
-	await page.getByTestId('vault-share').click();
+	await openShare(page);
 	const dialog = page.getByRole('dialog');
 	await dialog.getByTestId('share-role').selectOption(role);
 	await dialog

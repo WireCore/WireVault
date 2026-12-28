@@ -34,6 +34,7 @@ import {
 	unlock,
 	watchCsp,
 	signOutViaMenu,
+	openShare,
 } from './helpers';
 
 // The provisioner end to end: the admin sets it up with the CLI built in
@@ -124,7 +125,7 @@ test('the admin creates the organisation, the team Ops with a vault, and the pro
 	await group(a).getByRole('button', { name: VAULT }).click();
 	await newItem(a, 'login', ITEM);
 	await save(a);
-	await a.getByTestId('vault-share').click();
+	await openShare(a);
 	const dialog = a.getByRole('dialog');
 	await dialog
 		.locator('[data-testid^="team-candidate-"]', { hasText: TEAM })

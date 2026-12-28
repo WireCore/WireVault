@@ -103,10 +103,11 @@
 		"lock": "Sperren",
 		"untitled": "(ohne Titel)",
 		"leaked": "Passwort geleakt",
-		"typeIn": "{type} in {vault}",
 		"readOnlyTitle": "Diesen Tresor darfst du nur lesen",
 		"readOnlyBody": "Zum Ändern brauchst du „schreiben“.",
-		"ownedBy": "Tresor von {org}",
+		"onlyRead": "Nur lesen",
+		"location": "Speicherort",
+		"deleteVault": "Tresor löschen",
 		"welcomeTitle": "Dein Tresor ist bereit",
 		"welcomeBody": "Hol deine Passwörter aus einer anderen App oder leg den ersten Eintrag an.",
 		"welcomeImport": "Einträge importieren",
@@ -1326,6 +1327,8 @@
 		"leaveView": "Verlassen"
 	},
 	"bulk": {
+		"start": "Auswählen",
+		"end": "Auswahl beenden",
 		"label": "Aktionen für die Auswahl",
 		"pick": "„{title}“ auswählen",
 		"count": "{n} Eintrag ausgewählt | {n} Einträge ausgewählt",

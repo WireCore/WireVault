@@ -24,6 +24,7 @@ import {
 	save,
 	test,
 	watchCsp,
+	openShare,
 } from './helpers';
 
 // The CLI built in wirevault_dev against the web app: sign-in through
@@ -298,7 +299,7 @@ test('an automation account made in the web app reads with its token until it is
 	// The org vault, read only, to the account.
 	await begin(a);
 	await group(a).getByRole('button', { name: VAULT }).click();
-	await a.getByTestId('vault-share').click();
+	await openShare(a);
 	const bot = a.getByRole('dialog').locator('li', { hasText: BOT });
 	await bot.getByRole('button', { name: 'Add' }).click();
 	await expect(bot.getByTestId('grant-remove')).toBeVisible();

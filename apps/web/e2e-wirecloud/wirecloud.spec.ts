@@ -17,6 +17,7 @@ import {
 	test,
 	unlock,
 	watchCsp,
+	expectShareable,
 } from '../e2e/helpers';
 
 // The WireCloud mode end to end: sign-in through the fake WireCloud
@@ -158,7 +159,7 @@ test('the plan allows one vault: the second is refused with a message', async ()
 	await a.getByTestId('vault-name').fill(VAULT_1);
 	await a.getByTestId('vault-submit').click();
 	await vaultButton(a, VAULT_1).click();
-	await expect(a.getByTestId('vault-share')).toBeVisible();
+	await expectShareable(a, true);
 	await newItem(a, 'login', ITEM);
 	await save(a);
 	await expect(row(a, ITEM)).toBeVisible();
@@ -223,7 +224,7 @@ test('booking end: the banner shows, nothing can be saved, reading and export wo
 
 	await vaultButton(a, VAULT_1).click();
 	// "New item" stays for the private vault; this one offers no change.
-	await expect(a.getByTestId('vault-share')).toHaveCount(0);
+	await expectShareable(a, false);
 	await row(a, ITEM).click();
 	await expect(a.getByTestId('item-detail')).toBeVisible();
 	await expect(a.getByTestId('edit')).toHaveCount(0);

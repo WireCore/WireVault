@@ -43,6 +43,7 @@ import {
 	type VaultInfo,
 } from '@wirevault/client/stores/items';
 import { useOrgsStore } from '@wirevault/client/stores/orgs';
+import { useNavStore } from '../layout/nav';
 import { useRotationStore } from '@wirevault/client/stores/rotation';
 import { useSessionStore } from '@wirevault/client/stores/session';
 import { useTeamsStore } from '@wirevault/client/stores/teams';
@@ -149,6 +150,22 @@ const trashOffered = async () => {
 	);
 	await flushPromises();
 	return offered;
+};
+// The list's "more" menu: its entries, or a click on one.
+const menuValues = async () => {
+	await click('[data-testid=list-more]');
+	const values = [
+		...document.body.querySelectorAll<HTMLElement>('[role=menuitem]'),
+	].map((e) => e.dataset.value);
+	q('[data-testid=list-more]')!.dispatchEvent(
+		new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+	);
+	await flushPromises();
+	return values;
+};
+const vaultAction = async (value: string) => {
+	await click('[data-testid=list-more]');
+	await click(`[role=menuitem][data-value=${value}]`);
 };
 const type = async (sel: string, value: string) => {
 	const input =
@@ -346,15 +363,40 @@ test.each([
 		vi.spyOn(useItemsStore(), 'history').mockResolvedValue([]);
 		await click('[data-testid=history]');
 		expect(q('[data-testid=history-restore]') !== null).toBe(writes);
-		expect(q('[data-testid=vault-share]') !== null).toBe(manages);
-		expect(q('[data-testid=vault-rename]') !== null).toBe(manages);
-		expect(q('[data-testid=vault-delete]') !== null).toBe(manages);
-		// Roles are shown, whatever they are.
-		expect(q('[data-testid=vault-bar]')!.textContent).toContain(
-			en.vault.roles[role as 'read']
+		expect(await menuValues()).toEqual(
+			manages ? ['edit', 'share', 'pick', 'delete'] : ['pick']
 		);
+		// The org under the title; a vault to read only says so.
+		const info = q('[data-testid=vault-info]')!.textContent;
+		expect(info).toContain('Org o1');
+		expect(info.includes(en.vault.onlyRead)).toBe(!writes);
 	}
 );
+
+test('the path above an entry opens its org or vault; in a vault the rows do not name it', async () => {
+	useItemsStore().vaults = [
+		vaultInfo({}),
+		vaultInfo({ id: 'v2', name: 'Team', orgId: 'o1' }),
+	];
+	setOrgs([orgInfo('o1')]);
+	const entry = put('v2', 'Shared');
+	const { router } = await mountVault();
+	await router.push({ name: 'item', params: { id: entry.id } });
+	await flushPromises();
+	expect(q('[data-testid=item-vault]')!.textContent).toBe('Team');
+	const path = () => [
+		...body().querySelectorAll<HTMLElement>(
+			'[data-testid=item-path] button'
+		),
+	];
+	path()[1].click();
+	await flushPromises();
+	expect(useNavStore().filter).toEqual({ kind: 'vault', value: 'v2' });
+	expect(q('[data-testid=item-vault]')).toBeNull();
+	path()[0].click();
+	await flushPromises();
+	expect(useNavStore().filter).toEqual({ kind: 'org', value: 'o1' });
+});
 
 test('the editor of a read-only vault has no save button', async () => {
 	useItemsStore().vaults = [
@@ -420,7 +462,7 @@ test('renaming and deleting an org vault go through the store', async () => {
 	const del = vi.spyOn(useItemsStore(), 'deleteVault').mockResolvedValue();
 	await mountVault();
 	await click('[data-testid=vault-v2]');
-	await click('[data-testid=vault-rename]');
+	await vaultAction('edit');
 	expect(
 		q<HTMLInputElement>(
 			'[data-testid=vault-name] input, input[data-testid=vault-name]'
@@ -430,9 +472,9 @@ test('renaming and deleting an org vault go through the store', async () => {
 	await click('[data-testid=vault-submit]');
 	expect(rename).toHaveBeenCalledWith('v2', { name: 'Crew' });
 	ui.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-	await click('[data-testid=vault-delete]');
+	await vaultAction('delete');
 	expect(del).not.toHaveBeenCalled();
-	await click('[data-testid=vault-delete]');
+	await vaultAction('delete');
 	expect(del).toHaveBeenCalledWith('v2');
 });
 
@@ -443,7 +485,7 @@ test('the picture of a vault is changed and removed; a private vault keeps its n
 	await mountVault();
 	await click('[data-testid=vault-v1]');
 	expect(q<HTMLImageElement>('[data-testid=vault-v1] img')!.src).toBe(png);
-	await click('[data-testid=vault-rename]');
+	await vaultAction('edit');
 	expect(q('[data-testid=vault-name]')).toBeNull();
 	await click('[data-testid=vault-icon-remove]');
 	await click('[data-testid=vault-submit]');

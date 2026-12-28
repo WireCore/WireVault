@@ -1105,6 +1105,8 @@ test('a click on a row copies its one value, but not on its link', async () => {
 		});
 	for (const type of ['text', 'concealed', 'multiline']) {
 		const w = view(type, 'value');
+		// Vue drops a bubbling event of the same millisecond as the mount.
+		await new Promise((done) => setTimeout(done, 5));
 		await w.get('[data-testid=field-f] span').trigger('click');
 		expect(w.emitted('copied'), type).toHaveLength(1);
 		expect(writeText).toHaveBeenLastCalledWith('value');

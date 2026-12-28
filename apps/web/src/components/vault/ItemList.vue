@@ -23,6 +23,11 @@
 		origin?: boolean;
 		// Multi-selection: the picked ids (`v-model:picked`); unset, none.
 		picked?: string[];
+		// Shows every checkbox; else a row's appears in place of its picture
+		// on hover or focus, and all of them once one is picked.
+		picking?: boolean;
+		// All of one vault: the rows need not name it.
+		inVault?: boolean;
 	}>();
 	const emit = defineEmits<{
 		trash: [id: string];
@@ -35,11 +40,12 @@
 	const list = ref<HTMLUListElement>();
 	// A set: a long list with all of it picked stays fast.
 	const isPicked = computed(() => new Set(props.picked));
+	const boxes = computed(() => props.picking || !!props.picked?.length);
 	// Where a Shift range starts.
 	let anchor: string | null = null;
 	// With only one vault the name would say nothing.
 	const vaultName = (id: string) =>
-		store.vaults.length > 1
+		store.vaults.length > 1 && !props.inVault
 			? store.vaults.find((v) => v.id === id)?.name
 			: undefined;
 
@@ -137,7 +143,7 @@
 			:key="entry.id"
 			:data-id="entry.id"
 			:data-picked="isPicked.has(entry.id) || undefined"
-			class="flex items-center gap-1 rounded-md"
+			class="group relative rounded-md"
 			:class="{
 				'bg-bg-2 ring-1 ring-inset ring-line-strong': isPicked.has(
 					entry.id
@@ -148,7 +154,11 @@
 		>
 			<Checkbox
 				v-if="picked"
-				class="ml-2"
+				class="absolute start-2 top-1/2 z-1 size-10 -translate-y-1/2 items-center justify-center"
+				:class="
+					!boxes &&
+					'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 has-focus-visible:opacity-100'
+				"
 				data-testid="item-pick"
 				:checked="isPicked.has(entry.id)"
 				:aria-label="
@@ -161,12 +171,21 @@
 			<RouterLink
 				:to="{ name: 'item', params: { id: entry.id } }"
 				:aria-current="entry.id === selected ? 'true' : undefined"
-				class="flex min-w-0 grow items-center gap-3 rounded-md p-2 hover:bg-bg-2 aria-[current=true]:bg-line"
+				class="flex min-w-0 items-center gap-3 rounded-md p-2 hover:bg-bg-2 aria-[current=true]:bg-line"
 				draggable="true"
 				@click="click($event, entry.id)"
 				@dragstart="drag($event, entry.id)"
 			>
-				<ItemAvatar :type="entry.item.type" :title="entry.item.title" />
+				<ItemAvatar
+					:type="entry.item.type"
+					:title="entry.item.title"
+					:class="
+						picked &&
+						(boxes
+							? 'opacity-0'
+							: 'group-hover:opacity-0 group-has-[input:focus-visible]:opacity-0')
+					"
+				/>
 				<span class="flex min-w-0 grow flex-col">
 					<span
 						data-testid="item-title"

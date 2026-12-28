@@ -775,10 +775,7 @@ test('a vault you may only read says so next to the entry', async () => {
 	const { wrapper } = await mountVault(`/items/${id}`);
 	const detail = wrapper.get('[data-testid=item-detail]');
 	expect(detail.text()).toContain(en.vault.readOnlyTitle);
-	expect(detail.text()).toContain(
-		en.vault.typeIn
-			.replace('{type}', en.templates.login.name)
-			.replace('{vault}', 'Team')
-	);
+	expect(detail.text()).toContain(en.templates.login.name);
+	expect(detail.get('[data-testid=item-path]').text()).toBe('Team');
 	expect(detail.find('[data-testid=edit]').exists()).toBe(false);
 });

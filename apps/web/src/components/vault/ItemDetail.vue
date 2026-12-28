@@ -2,14 +2,18 @@
 	import { computed, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import {
+		Building2,
+		ChevronRight,
 		Ellipsis,
 		History,
 		Library,
+		Lock,
 		Pencil,
 		Star,
 		Trash2,
 		Undo2,
 		Users,
+		Vault,
 	} from '@lucide/vue';
 	import {
 		Alert,
@@ -30,6 +34,8 @@
 		useItemsStore,
 		type DecryptedItem,
 	} from '@wirevault/client/stores/items';
+	import { useOrgsStore } from '@wirevault/client/stores/orgs';
+	import { useNavStore } from '../layout/nav';
 	import AttachmentList from './AttachmentList.vue';
 	import CollectionAssign from './CollectionAssign.vue';
 	import { useCollectionGroups } from './collectionGroups';
@@ -132,18 +138,60 @@
 		() => props.entry.item.type,
 		() => props.entry.vaultId
 	);
-	const typeLine = computed(() =>
-		vault.value
-			? t('vault.typeIn', {
-					type: typeName.value,
-					vault: vault.value.name,
-				})
-			: typeName.value
-	);
+	// Where the entry lies: its org and vault, each opens in the list.
+	const nav = useNavStore();
+	const orgs = useOrgsStore();
+	const path = computed(() => {
+		const v = vault.value;
+		const org = v && orgs.orgs.find((o) => o.id === v.orgId);
+		return [
+			...(org
+				? [
+						{
+							name: org.name,
+							icon: Building2,
+							filter: { kind: 'org' as const, value: org.id },
+						},
+					]
+				: []),
+			...(v
+				? [
+						{
+							name: v.name,
+							icon: v.orgId ? Vault : Lock,
+							filter: { kind: 'vault' as const, value: v.id },
+						},
+					]
+				: []),
+		];
+	});
 </script>
 
 <template>
 	<article data-testid="item-detail" class="flex flex-col gap-4">
+		<nav
+			v-if="path.length"
+			:aria-label="t('vault.location')"
+			class="-mt-1 -ms-2 flex min-w-0 items-center text-muted"
+			data-testid="item-path"
+		>
+			<template v-for="(place, i) in path" :key="place.filter.value">
+				<ChevronRight
+					v-if="i"
+					class="size-3.5 shrink-0"
+					aria-hidden="true"
+				/>
+				<Button
+					variant="text"
+					size="xs"
+					:leading-icon="place.icon"
+					class="min-w-0 shrink font-normal text-muted"
+					:title="place.name"
+					@click="nav.filter = place.filter"
+					><span class="truncate">{{ place.name }}</span></Button
+				>
+			</template>
+		</nav>
 		<header class="flex flex-wrap items-center gap-3">
 			<ItemAvatar
 				:type="entry.item.type"
@@ -157,12 +205,12 @@
 				>
 					{{ entry.item.title || t('vault.untitled') }}
 				</h2>
-				<p class="truncate text-sm text-muted" :title="typeLine">
-					{{ typeLine }}
+				<p class="truncate text-sm text-muted" :title="typeName">
+					{{ typeName }}
 				</p>
 			</div>
 			<Badge v-if="!writable && !entry.deletedAt" variant="soft">{{
-				t('vault.roles.read')
+				t('vault.onlyRead')
 			}}</Badge>
 			<div class="flex flex-wrap items-center gap-1">
 				<template v-if="!entry.deletedAt">

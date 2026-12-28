@@ -107,14 +107,18 @@ test('two items picked with Ctrl+click move into the org vault and still open af
 	await row(a, MOVE_B).click({ modifiers: ['ControlOrMeta'] });
 	await expect(a.getByTestId('bulk-count')).toHaveText('2 items selected');
 	// Shift+click on a box picks the range from there, in every browser.
+	const line = (title: string) =>
+		a.getByRole('listitem').filter({ hasText: title });
 	const box = (title: string) =>
-		a
-			.getByRole('listitem')
-			.filter({ hasText: title })
-			.locator('label:has([data-testid=item-pick])');
+		line(title).locator('label:has([data-testid=item-pick])');
 	await box(MOVE_A).click();
 	await box(MOVE_B).click();
 	await expect(a.getByTestId('bulk-count')).toHaveText('');
+	// With none picked the box shows in place of the picture on hover only.
+	await a.mouse.move(0, 0);
+	await expect(box(MOVE_A)).toHaveCSS('opacity', '0');
+	await line(MOVE_A).hover();
+	await expect(box(MOVE_A)).toHaveCSS('opacity', '1');
 	await box(MOVE_A).click();
 	await box(MOVE_B).click({ modifiers: ['Shift'] });
 	await expect(a.getByTestId('bulk-count')).toHaveText('2 items selected');

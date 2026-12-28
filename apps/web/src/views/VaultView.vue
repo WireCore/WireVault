@@ -17,7 +17,10 @@
 	} from 'vue-router';
 	import {
 		ArrowDownUp,
+		Ellipsis,
+		ListChecks,
 		ListFilter,
+		Pencil,
 		Search,
 		Trash2,
 		Users,
@@ -26,7 +29,6 @@
 	} from '@lucide/vue';
 	import {
 		Alert,
-		Badge,
 		Button,
 		EmptyState,
 		IconButton,
@@ -182,8 +184,18 @@
 		() => chosen.value?.role === 'manage' && !chosen.value.suspended
 	);
 
-	const chosenOrg = computed(
-		() => orgs.orgs.find((o) => o.id === chosen.value?.orgId)?.name ?? ''
+	// Under the title: the vault's org, and whether it only reads.
+	const subheading = computed(() =>
+		chosen.value
+			? [
+					orgs.orgs.find((o) => o.id === chosen.value?.orgId)?.name,
+					canWrite(items.vaults, chosen.value.id)
+						? ''
+						: t('vault.onlyRead'),
+				]
+					.filter(Boolean)
+					.join(' · ')
+			: ''
 	);
 
 	const entries = computed(() =>
@@ -289,6 +301,54 @@
 			),
 		},
 	]);
+	// The list's other actions: those of the chosen vault, and picking entries
+	// (the only way to the checkboxes without a mouse or keyboard).
+	const picking = ref(false);
+	const moreMenu = computed<MenuEntry[]>(() => [
+		...(editable.value
+			? [{ value: 'edit', label: t('vault.rename'), icon: Pencil }]
+			: []),
+		...(managed.value
+			? [
+					{
+						value: 'share',
+						label: t('vault.share.button'),
+						icon: Users,
+					},
+				]
+			: []),
+		...(selectable.value && entries.value.length
+			? [
+					{
+						value: 'pick',
+						label: t(picking.value ? 'bulk.end' : 'bulk.start'),
+						icon: ListChecks,
+					},
+				]
+			: []),
+		...(managed.value
+			? [
+					{ type: 'separator' as const },
+					{
+						value: 'delete',
+						label: t('vault.deleteVault'),
+						icon: Trash2,
+						danger: true,
+					},
+				]
+			: []),
+	]);
+	function more(action: string) {
+		if (action === 'edit')
+			vaultDialog.value = { mode: 'rename', open: true };
+		else if (action === 'share') shareOpen.value = true;
+		else if (action === 'delete') void deleteVault();
+		else {
+			picking.value = !picking.value;
+			picked.value = [];
+		}
+	}
+
 	// The list's search field: open on demand, closing it ends the search.
 	const searching = ref(false);
 	const searchRow = ref<HTMLElement>();
@@ -523,6 +583,7 @@
 	// Another filter starts without a selection or an old error.
 	watch(filter, () => {
 		picked.value = [];
+		picking.value = false;
 		actionError.value = '';
 		partial.value = false;
 	});
@@ -586,16 +647,26 @@
 							alt=""
 							class="size-6 shrink-0 rounded-md object-cover"
 						/>
-						<div class="flex min-w-0 flex-1 items-baseline gap-2">
-							<h1
-								class="truncate text-base font-semibold tracking-tight"
-								:title="heading"
+						<div class="min-w-0 flex-1">
+							<div class="flex items-baseline gap-2">
+								<h1
+									class="truncate text-base font-semibold tracking-tight"
+									:title="heading"
+								>
+									{{ heading }}
+								</h1>
+								<span class="font-mono text-xs text-muted">{{
+									entries.length
+								}}</span>
+							</div>
+							<p
+								v-if="subheading"
+								class="truncate text-xs text-muted"
+								:title="subheading"
+								data-testid="vault-info"
 							>
-								{{ heading }}
-							</h1>
-							<span class="font-mono text-xs text-muted">{{
-								entries.length
-							}}</span>
+								{{ subheading }}
+							</p>
 						</div>
 						<div class="flex shrink-0 items-center gap-1">
 							<Tooltip :content="t('vault.search')">
@@ -641,57 +712,27 @@
 									data-testid="filter-type"
 								/>
 							</Menu>
+							<Menu
+								v-if="moreMenu.length"
+								:items="moreMenu"
+								placement="bottom-end"
+								@select="more"
+							>
+								<IconButton
+									:icon="Ellipsis"
+									:label="t('organize.more')"
+									:title="t('organize.more')"
+									variant="text"
+									size="sm"
+									data-testid="list-more"
+								/>
+							</Menu>
 						</div>
 					</div>
 					<div
 						v-if="chosen"
-						data-testid="vault-bar"
-						class="flex flex-col gap-2 px-4"
+						class="flex flex-col gap-2 px-4 empty:hidden"
 					>
-						<div class="flex flex-wrap items-center gap-2">
-							<Badge variant="soft">{{
-								t(`vault.roles.${chosen.role as 'read'}`)
-							}}</Badge>
-							<span
-								v-if="chosenOrg"
-								class="min-w-0 truncate text-sm text-muted"
-								:title="chosenOrg"
-								>{{
-									t('vault.ownedBy', { org: chosenOrg })
-								}}</span
-							>
-							<Button
-								v-if="editable"
-								variant="text"
-								size="sm"
-								data-testid="vault-rename"
-								@click="
-									vaultDialog = {
-										mode: 'rename',
-										open: true,
-									}
-								"
-								>{{ t('vault.rename') }}</Button
-							>
-							<template v-if="managed">
-								<Button
-									variant="secondary"
-									size="sm"
-									:leading-icon="Users"
-									data-testid="vault-share"
-									@click="shareOpen = true"
-									>{{ t('vault.share.button') }}</Button
-								>
-								<Button
-									variant="text"
-									color="danger"
-									size="sm"
-									data-testid="vault-delete"
-									@click="deleteVault"
-									>{{ t('organize.deleteConfirm') }}</Button
-								>
-							</template>
-						</div>
 						<RotationStatus
 							:id="chosen.id"
 							kind="vault"
@@ -790,6 +831,8 @@
 						:trashed="filter.kind === 'trash'"
 						:selected="selected?.id"
 						:origin="filter.kind === 'shared'"
+						:picking="picking"
+						:in-vault="!!chosen"
 						@update:picked="picked = $event"
 						@trash="unreadableAction('trash', $event)"
 						@purge="unreadableAction('purge', $event)"
