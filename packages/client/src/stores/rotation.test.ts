@@ -36,7 +36,7 @@ const crypto = vi.hoisted(() => ({
 	openVaultIcon: vi.fn(),
 	sealVaultIcon: vi.fn(),
 	openVaultFolders: vi.fn(),
-	sealVaultFolders: vi.fn(),
+	resealVaultFolders: vi.fn(),
 	sealVaultKeyLink: vi.fn(),
 	openVaultKeyLink: vi.fn(),
 	openItemKey: vi.fn(),
@@ -863,9 +863,9 @@ test('the picture of a vault is re-sealed with its key; one that does not open i
 	}
 });
 
-test('the folder tree moves to the new key at its revision; one that does not open is dropped, any other failure stops the start', async () => {
+test('the folder tree moves to the new key unread, at its revision; one that does not decrypt is dropped, any other failure stops the start', async () => {
 	items.vaults = [vaultInfo()];
-	const start = async (open: () => Promise<unknown>) => {
+	const start = async (reseal: () => Promise<string>) => {
 		freshPinia();
 		rotationApi.startRotation.mockClear();
 		fakeVault(1);
@@ -875,7 +875,7 @@ test('the folder tree moves to the new key at its revision; one that does not op
 			folders: 'old-tree',
 			foldersRevision: 7,
 		}));
-		crypto.openVaultFolders.mockImplementation(open);
+		crypto.resealVaultFolders.mockImplementation(reseal);
 		const rotation = useRotationStore();
 		await rotation.run();
 		return rotation;
@@ -883,32 +883,32 @@ test('the folder tree moves to the new key at its revision; one that does not op
 	const sent = () =>
 		(rotationApi.startRotation.mock.calls[0]?.[1] as { folders?: object })
 			?.folders;
-	// With a key a later version wrote.
-	const tree = { folders: [], order: 'manual' };
-	crypto.sealVaultFolders.mockResolvedValue('new-tree');
-	await start(async () => tree);
+	// A later client's tree, outside the format of this one: it goes along
+	// unchanged, nobody reads it here.
+	crypto.openVaultFolders.mockRejectedValue(new Error('ITEM_INVALID'));
+	await start(async () => 'new-tree');
 	expect(sent()).toEqual({ data: 'new-tree', revision: 7 });
-	expect(crypto.openVaultFolders).toHaveBeenCalledWith(
+	expect(crypto.openVaultFolders).not.toHaveBeenCalled();
+	expect(crypto.resealVaultFolders).toHaveBeenCalledWith(
 		expect.any(Number),
+		expect.any(Number),
+		'old-tree',
 		'v1',
 		1,
-		'old-tree'
+		2
 	);
-	expect(crypto.sealVaultFolders).toHaveBeenCalledWith(
-		expect.any(Number),
-		'v1',
-		2,
-		tree
-	);
-	for (const code of ['DECRYPT_FAILED', 'INVALID_ENVELOPE', 'ITEM_INVALID']) {
+	const [from, to] = crypto.resealVaultFolders.mock.calls[0] as unknown[];
+	expect(nameOf(from)).toBe('K1');
+	expect(to).toBe(crypto.sealVaultKeyLink.mock.calls[0][1]);
+	for (const code of ['DECRYPT_FAILED', 'INVALID_ENVELOPE']) {
 		await start(() => Promise.reject(new Error(code)));
 		expect(sent()).toEqual({ dropped: true, revision: 7 });
 	}
-	const failed = await start(() =>
-		Promise.reject(new Error('UNKNOWN_KEY_HANDLE'))
-	);
-	expect(rotationApi.startRotation).not.toHaveBeenCalled();
-	expect((failed.lastError as Error).message).toBe('UNKNOWN_KEY_HANDLE');
+	for (const code of ['UNKNOWN_KEY_HANDLE', 'ITEM_INVALID']) {
+		const failed = await start(() => Promise.reject(new Error(code)));
+		expect(rotationApi.startRotation).not.toHaveBeenCalled();
+		expect((failed.lastError as Error).message).toBe(code);
+	}
 	expect(handles.size).toBe(0);
 });
 
@@ -922,11 +922,8 @@ test('a tree changed since it was read (RO-FOLD) is read again, once', async () 
 		folders: `tree-${revision}`,
 		foldersRevision: revision,
 	}));
-	crypto.openVaultFolders.mockImplementation(
-		async (_k, _id, _v, text: string) => ({ folders: [], text })
-	);
-	crypto.sealVaultFolders.mockImplementation(
-		async (_k, _id, _v, tree: { text: string }) => `re-${tree.text}`
+	crypto.resealVaultFolders.mockImplementation(
+		async (_a, _b, text: string) => `re-${text}`
 	);
 	rotationApi.startRotation.mockImplementationOnce(async () => {
 		revision = 2;

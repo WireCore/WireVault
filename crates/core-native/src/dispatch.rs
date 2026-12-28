@@ -561,6 +561,12 @@ fn handle(ty: &str, a: &Args) -> Res {
             })?;
             js_json(&item::parse_vault_folders(&plain).map_err(code)?)
         }
+        "resealVaultFolders" => {
+            let (envelope, vault_id, old_v, new_v) = (a.str(2)?, a.str(3)?, a.u32(4)?, a.u32(5)?);
+            string(with_keys(s, a.u32(0)?, a.u32(1)?, |old, new| {
+                cv::reseal_vault_folders(old, new, envelope, vault_id, old_v, new_v)
+            }))
+        }
         "deriveUserDataKey" => insert_with_key(s, a.u32(0)?, |k| Ok(cv::user_data_key(k))),
         "sealUserData" => {
             let kind = user_data_kind(a.str(1)?)?;

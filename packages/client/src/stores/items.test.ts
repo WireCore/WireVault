@@ -519,10 +519,8 @@ test('moveToVault seals only the item key for the target vault and keeps it; a n
 	await expect(items.moveToVault('b', 'v1')).rejects.toThrow('S-CF');
 	expect(api.moveItem).toHaveBeenCalledTimes(1);
 	expect(items.items.get('b')?.vaultId).toBe('v2');
-	// Into its own vault: nothing goes out.
-	await expect(items.moveToVault('a', 'v2')).rejects.toThrow(
-		'ITEM_NOT_FOUND'
-	);
+	// Into its own vault: it lies there already, nothing goes out.
+	await items.moveToVault('a', 'v2');
 	expect(api.moveItem).toHaveBeenCalledTimes(1);
 });
 

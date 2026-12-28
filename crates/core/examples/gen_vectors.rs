@@ -189,9 +189,22 @@ fn main() {
         "file": testing::seal_export_with("export password", &export_payload, small, export_salt, &export_nonce),
     });
 
+    // A folder tree outside the format of this version: a rotation carries it unread.
+    let tree = r#"{"folders":[{"id":"a","name":""}],"later":1}"#;
+    let tree_nonce = seq::<24>(0xa0);
+    let vault_folders = json!({
+        "key_hex": hex::encode(seq::<32>(0x10)),
+        "nonce_hex": hex::encode(tree_nonce),
+        "vault_id": "v1", "version": 3,
+        "plaintext_hex": hex::encode(tree),
+        "envelope": testing::seal_with_nonce(
+            &seq::<32>(0x10), &tree_nonce, tree.as_bytes(), &aad::vault_folders("v1", 3)),
+    });
+
     let doc = json!({
         "kdf": kdf, "aead": aead, "wrap": wrap, "aad": aad, "account": account,
         "proof": proof, "user_data_key": user_data_key, "export": export,
+        "vault_folders": vault_folders,
     });
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/crypto-v1.json");
     std::fs::write(path, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();

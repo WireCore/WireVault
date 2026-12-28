@@ -75,9 +75,6 @@ const staleAttachments = (error: unknown) =>
 		: undefined;
 // What the core says when sealed data itself does not open.
 const UNREADABLE = ['DECRYPT_FAILED', 'INVALID_ENVELOPE'];
-// The same for a folder tree: one outside the format opens for nobody, and a
-// writer must not hold up a rotation with it.
-const UNREADABLE_TREE = [...UNREADABLE, 'ITEM_INVALID', 'ITEM_TOO_LARGE'];
 // An item that cannot move: the UI offers to purge it, in its own vault.
 const itemError = (itemId: string, vaultId: string) =>
 	Object.assign(new Error('ROTATION_ITEM'), { itemId, vaultId });
@@ -864,34 +861,30 @@ export const useRotationStore = defineStore('rotation', () => {
 						crypto.sealVaultIcon(key, v.id, toVersion, plain)
 					)
 					.catch(() => null));
-			// The folder tree is dropped only when it does not open; any
+			// The folder tree goes along unread: a later client may have
+			// written it. It is dropped only when it does not decrypt; any
 			// other failure (a freed handle, the worker) stops the start.
 			let folders: rotationApi.RotationFolders | undefined;
 			if (info.folders) {
 				const revision = info.foldersRevision ?? 0;
-				const tree = await crypto
-					.openVaultFolders(
+				const data = await crypto
+					.resealVaultFolders(
 						old.handle,
+						key,
+						info.folders,
 						v.id,
 						fromVersion,
-						info.folders
+						toVersion
 					)
 					.catch((error: unknown) => {
-						if (UNREADABLE_TREE.includes((error as Error)?.message))
+						if (UNREADABLE.includes((error as Error)?.message))
 							return null;
 						throw error;
 					});
-				folders = tree
-					? {
-							data: await crypto.sealVaultFolders(
-								key,
-								v.id,
-								toVersion,
-								tree
-							),
-							revision,
-						}
-					: { dropped: true, revision };
+				folders =
+					data === null
+						? { dropped: true, revision }
+						: { data, revision };
 			}
 			const link = await crypto.sealVaultKeyLink(
 				old.handle,

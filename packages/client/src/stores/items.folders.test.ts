@@ -260,6 +260,13 @@ test('a vault opens with its folder tree; one that does not open is marked and n
 		'FOLDERS_UNREADABLE'
 	);
 	expect(row('v1').folders).toBe('broken');
+	// Any other failure says what it is: the tree may be fine.
+	crypto.openVaultFolders.mockRejectedValueOnce(
+		new Error('UNKNOWN_KEY_HANDLE')
+	);
+	await expect(items.changeFolders('v1', add('x'))).rejects.toThrow(
+		'UNKNOWN_KEY_HANDLE'
+	);
 });
 
 test('changeFolders keeps the folders of both sides on a conflict and every unknown key', async () => {
@@ -530,6 +537,70 @@ test('moveToVault places the item in the target folder, or at the top level', as
 		'MOVE_PLACE_FAILED'
 	);
 	expect(items.items.get('i1')?.vaultId).toBe('v2');
+	// Again: it lies there, only the place is missing.
+	api.moveItem.mockClear();
+	await items.moveToVault('i1', 'v2', 'b');
+	expect(items.placeOf('i1')).toBe('b');
+	expect(api.moveItem).not.toHaveBeenCalled();
+});
+
+test('a move without a folder fails for the place only when the old one shows in the target vault', async () => {
+	storeTree('v1', { folders: [folder('a'), folder('b')] });
+	storeTree('v2', { folders: [folder('b')] });
+	storePlace('i1', { collections: [], folderId: 'a' });
+	const items = useItemsStore();
+	await items.load();
+	// Nobody in v2 knows folder `a`: it is at the top level all the same.
+	api.putOrgMeta.mockRejectedValueOnce(apiError('X', 500));
+	await items.moveToVault('i1', 'v2');
+	expect(items.placeOf('i1')).toBeNull();
+	await items.moveToVault('i1', 'v1', 'b');
+	api.putOrgMeta.mockRejectedValueOnce(apiError('X', 500));
+	await expect(items.moveToVault('i1', 'v2')).rejects.toThrow(
+		'MOVE_PLACE_FAILED'
+	);
+	expect(items.placeOf('i1')).toBe('b');
+	await items.moveToVault('i1', 'v2');
+	expect(items.placeOf('i1')).toBeNull();
+});
+
+test('a move into a folder writes the place even if this device believes it is there', async () => {
+	storeTree('v1', { folders: [folder('a')] });
+	storeTree('v2', { folders: [folder('a')] });
+	storePlace('i1', { collections: [], folderId: 'a' });
+	const items = useItemsStore();
+	await items.load();
+	// Taken out elsewhere since the sync.
+	storePlace('i1', { collections: [], folderId: null }, 2);
+	await items.moveToVault('i1', 'v2', 'a');
+	expect(placeRow('i1')).toMatchObject({ folderId: 'a' });
+});
+
+test('a sync read before a tree was written does not bring the old one back', async () => {
+	const items = useItemsStore();
+	await items.load();
+	const old = (await api.sync()) as object;
+	let answer!: (value: object) => void;
+	api.sync.mockReturnValueOnce(new Promise((r) => (answer = r)));
+	const loading = items.load();
+	await items.changeFolders('v1', add('a'));
+	answer(old);
+	await loading;
+	expect(items.vaults[0].folders).toEqual([folder('a')]);
+	// The next change starts from it, without a conflict.
+	api.putFolders.mockClear();
+	await items.changeFolders('v1', add('b'));
+	expect(api.putFolders).toHaveBeenCalledOnce();
+	expect(treeOf('v1')).toEqual({ folders: [folder('a'), folder('b')] });
+
+	// Under another key version the sync counts, whatever the revision.
+	Object.assign(row('v1'), {
+		keyVersion: 2,
+		grant: { envelope: 'grant', keyVersion: 2 },
+	});
+	storeTree('v1', { folders: [folder('c')] }, 1);
+	await items.load();
+	expect(items.vaults[0].folders).toEqual([folder('c')]);
 });
 
 test('a move to another owner starts without a place, even after one that did not open', async () => {

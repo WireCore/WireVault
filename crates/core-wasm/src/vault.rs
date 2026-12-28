@@ -501,6 +501,28 @@ pub fn open_vault_folders(
     to_js_json(&item::parse_vault_folders(&plain).map_err(core_err)?)
 }
 
+/// Moves a folder tree to a new vault key inside wasm (handles only),
+/// unread: the plaintext never reaches JS.
+#[wasm_bindgen(js_name = resealVaultFolders)]
+pub fn reseal_vault_folders(
+    old_vault_key_handle: u32,
+    new_vault_key_handle: u32,
+    envelope: &str,
+    vault_id: &str,
+    old_version: u32,
+    new_version: u32,
+) -> Result<String, JsError> {
+    if !handles::contains(new_vault_key_handle) {
+        return Err(unknown_handle());
+    }
+    with_key(old_vault_key_handle, |old| {
+        handles::with(new_vault_key_handle, |new| {
+            cv::reseal_vault_folders(old, new, envelope, vault_id, old_version, new_version)
+        })
+        .expect("checked above")
+    })
+}
+
 #[wasm_bindgen(js_name = deriveUserDataKey)]
 pub fn derive_user_data_key(account_handle: u32) -> Result<u32, JsError> {
     insert_with_key(account_handle, |k| Ok(cv::user_data_key(k)))

@@ -169,6 +169,13 @@ const MAX_FOLDER_NAME = 200;
 const MAX_FOLDER_DEPTH = 20;
 // The server's limit for a sealed `ItemUserMeta`.
 const MAX_SEALED_META = 4096;
+// What the core says when a folder tree itself does not open.
+const TREE_UNREADABLE = [
+	'DECRYPT_FAILED',
+	'INVALID_ENVELOPE',
+	'ITEM_INVALID',
+	'ITEM_TOO_LARGE',
+];
 const NO_META: Meta = {
 	folderId: null,
 	tags: [],
@@ -1240,6 +1247,24 @@ export const useItemsStore = defineStore('items', () => {
 			release(key);
 			return;
 		}
+		// A folder tree written while the sync was under way is newer than it.
+		for (const v of data.vaults) {
+			const local = trees.get(v.id);
+			const info = [...next.vaults, ...next.dataVaults].find(
+				(x) => x.id === v.id
+			);
+			if (
+				!local ||
+				!info ||
+				local.revision <= (v.foldersRevision ?? 0) ||
+				vaultKeys.get(v.id)?.version !==
+					next.vaultKeys.get(v.id)?.version
+			)
+				continue;
+			next.trees.set(v.id, local);
+			info.folders = local.tree.folders;
+			info.foldersUnreadable = false;
+		}
 		// A reload replaces the handles of the last load.
 		for (const k of [...vaultKeys.values(), ...itemKeys.values()])
 			release(k.handle);
@@ -1657,6 +1682,7 @@ export const useItemsStore = defineStore('items', () => {
 	/// move goes once more at its revision, as long as the item key is the
 	/// same. It lands in folder `folderId` of that vault, else at the top
 	/// level; `MOVE_PLACE_FAILED`: it moved, but the place was not stored.
+	/// The same call again then only places it.
 	const moveToVault = (
 		id: string,
 		vaultId: string,
@@ -1670,14 +1696,25 @@ export const useItemsStore = defineStore('items', () => {
 	) {
 		const mine = epoch;
 		const entry = current(id);
-		if (shared.value.has(id) || entry.vaultId === vaultId)
-			throw new Error('ITEM_NOT_FOUND');
+		if (shared.value.has(id)) throw new Error('ITEM_NOT_FOUND');
 		const orgOf = (v: string) =>
 			vaults.value.find((x) => x.id === v)?.orgId;
 		const sameOwner = orgOf(entry.vaultId) === orgOf(vaultId);
 		// Its place comes along and could not be changed after the move.
 		if (folderId && sameOwner && unreadableOrgMetas.has(id))
 			throw new Error('ORG_META_UNREADABLE');
+		const place = async () => {
+			// A folder asked for is always written: the known place may be old.
+			if (!folderId && !orgMetas.value.get(id)?.folderId) return;
+			await rekeyed(() => putOrgMetaNow(id, () => ({ folderId }))).catch(
+				(cause: unknown) => {
+					// The old folder is unknown here: that is the top level.
+					if (!folderId && !placeOf(id)) return;
+					throw new Error('MOVE_PLACE_FAILED', { cause });
+				}
+			);
+		};
+		if (entry.vaultId === vaultId) return place();
 		const key = itemKeys.get(id);
 		if (!key) throw new Error('ITEM_UNREADABLE');
 		const vk = writeKey(vaultId);
@@ -1734,12 +1771,7 @@ export const useItemsStore = defineStore('items', () => {
 			orgMetaRevisions.delete(id);
 			unreadableOrgMetas.delete(id);
 		}
-		if ((orgMetas.value.get(id)?.folderId ?? null) !== folderId)
-			await rekeyed(() => putOrgMetaNow(id, () => ({ folderId }))).catch(
-				(cause: unknown) => {
-					throw new Error('MOVE_PLACE_FAILED', { cause });
-				}
-			);
+		await place();
 	}
 
 	/// For the data store only: seals `record` as item `id` of data vault
@@ -1788,20 +1820,29 @@ export const useItemsStore = defineStore('items', () => {
 	}
 
 	/// For the data store only: deletes record `id` for good. The server
-	/// purges only from the trash, so a live one goes there first.
+	/// purges only from the trash, so a live one goes there first. One already
+	/// purged elsewhere counts as done.
 	async function purgeRecord(id: string) {
 		const mine = epoch;
 		let entry = records.value.get(id);
 		if (!entry) throw new Error('ITEM_NOT_FOUND');
-		if (!entry.deletedAt) {
-			const { revision } = await proven(() =>
-				api.trashItem(id, entry!.revision)
-			);
-			entry = { ...entry, revision, deletedAt: new Date().toISOString() };
-			if (mine === epoch) records.value.set(id, entry);
+		try {
+			if (!entry.deletedAt) {
+				const { revision } = await proven(() =>
+					api.trashItem(id, entry!.revision)
+				);
+				entry = {
+					...entry,
+					revision,
+					deletedAt: new Date().toISOString(),
+				};
+				if (mine === epoch) records.value.set(id, entry);
+			}
+			const { revision } = entry;
+			await proven(() => api.purgeItem(id, revision));
+		} catch (error) {
+			if (errorCode(error) !== 'IT-NF') throw error;
 		}
-		const { revision } = entry;
-		await proven(() => api.purgeItem(id, revision));
 		if (mine !== epoch) return;
 		records.value.delete(id);
 		goneRecords.add(id);
@@ -2135,8 +2176,10 @@ export const useItemsStore = defineStore('items', () => {
 				vaultId,
 				key.version,
 				now.data
-			).catch(() => {
-				throw new Error('FOLDERS_UNREADABLE');
+			).catch((error: unknown) => {
+				if (!TREE_UNREADABLE.includes((error as Error)?.message))
+					throw error;
+				throw new Error('FOLDERS_UNREADABLE', { cause: error });
 			});
 			await put(theirs, now.revision);
 		}

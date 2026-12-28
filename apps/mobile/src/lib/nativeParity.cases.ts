@@ -358,6 +358,14 @@ export async function parityCases(step: Step) {
 	await step('openVaultFolders', [vaultKey, 'v1', 3, tree]);
 	await step('openVaultFolders', [vaultKey, 'v1', 2, tree]);
 	await step('openVaultFolders', [vaultKey, 'v1', 3, name]);
+	const movedTree = await step(
+		'resealVaultFolders',
+		[vaultKey, itemKey2, tree, 'v1', 3, 4],
+		R
+	);
+	await step('openVaultFolders', [itemKey2, 'v1', 4, movedTree]);
+	await step('resealVaultFolders', [vaultKey, itemKey2, tree, 'v1', 2, 4]);
+	await step('resealVaultFolders', [vaultKey, 999999, tree, 'v1', 3, 4]);
 	await step('sealVaultFolders', [
 		vaultKey,
 		'v1',

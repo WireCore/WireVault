@@ -594,6 +594,25 @@ export function createCryptoApi(call: Call) {
 				version,
 				envelope
 			),
+		// Re-encrypts a folder tree from the old to the new vault key inside
+		// the worker (rotation), without reading it.
+		resealVaultFolders: (
+			oldVaultKey: number,
+			newVaultKey: number,
+			envelope: string,
+			vaultId: string,
+			oldVersion: number,
+			newVersion: number
+		) =>
+			run<string>(
+				'resealVaultFolders',
+				oldVaultKey,
+				newVaultKey,
+				envelope,
+				vaultId,
+				oldVersion,
+				newVersion
+			),
 		deriveUserDataKey: (account: number) =>
 			run<number>('deriveUserDataKey', account),
 		sealUserData: (

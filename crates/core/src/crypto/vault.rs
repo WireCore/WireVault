@@ -281,6 +281,24 @@ pub fn open_vault_folders(
     open(vault_key, envelope, &aad::vault_folders(vault_id, version))
 }
 
+/// Moves a folder tree from the old vault key to the new one unread: one
+/// outside this version's format or limit moves too. Its length stays.
+pub fn reseal_vault_folders(
+    old_key: &[u8; KEY_LEN],
+    new_key: &[u8; KEY_LEN],
+    envelope: &str,
+    vault_id: &str,
+    old_version: u32,
+    new_version: u32,
+) -> Result<String, CoreError> {
+    let plain = open(
+        old_key,
+        envelope,
+        &aad::vault_folders(vault_id, old_version),
+    )?;
+    seal(new_key, &plain, &aad::vault_folders(vault_id, new_version))
+}
+
 pub fn seal_user_data(
     data_key: &[u8; KEY_LEN],
     kind: UserDataKind,

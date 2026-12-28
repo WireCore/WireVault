@@ -929,6 +929,25 @@ test('deleting a collection takes its sublevels first; a failure on the way leav
 	expect(items.items.has('i1')).toBe(true);
 });
 
+test('a sublevel already purged elsewhere counts as done; the parent still goes', async () => {
+	server.vaults = [vaultDto(), vaultDto({ id: 'd1', data: true })];
+	server.items = ['a', 'b'].map((id) => itemDto(id, 'd1'));
+	server.records.set('a', { kind: 'collection', name: 'A' });
+	server.records.set('b', { kind: 'collection', name: 'B', parentId: 'a' });
+	const data = useDataStore();
+	await useItemsStore().load();
+	api.trashItem
+		.mockRejectedValueOnce(apiError('IT-NF', 404))
+		.mockResolvedValueOnce({ revision: 2 });
+	await data.deleteCollection(user, 'a');
+	expect(api.trashItem.mock.calls.map((c) => c[0] as string)).toEqual([
+		'b',
+		'a',
+	]);
+	expect(api.purgeItem).toHaveBeenCalledExactlyOnceWith('a', 2);
+	expect(data.collections(user)).toEqual([]);
+});
+
 test('canEdit: the own data vault and an org one for owners and admins, never while WireCloud suspended it', async () => {
 	const data = useDataStore();
 	const items = useItemsStore();

@@ -1,7 +1,7 @@
 use serde_json::Value;
 use wirevault_core::account::{SecretWrap, WrapKind, unlock};
 use wirevault_core::crypto::{
-    KdfParams, aad, derive_key, open, proof, public_key_of, testing, unwrap_key, vault,
+    KdfParams, aad, derive_key, open, proof, public_key_of, seal, testing, unwrap_key, vault,
 };
 
 fn vectors() -> Value {
@@ -202,6 +202,33 @@ fn aad_new_domain_vectors() {
         let got = aad::item_meta(c["user_id"].as_str().unwrap(), c["id"].as_str().unwrap());
         assert_eq!(hex::encode(got), c["hex"].as_str().unwrap());
     }
+}
+
+#[test]
+fn vault_folders_reseal_vector() {
+    let v = &vectors()["vault_folders"];
+    let (old, new) = (arr::<32>(v, "key_hex"), [9; 32]);
+    let (plain, sealed) = (h(v, "plaintext_hex"), v["envelope"].as_str().unwrap());
+    // Outside the format of this version, as a later client may write it:
+    // it moves byte for byte, without being read.
+    assert!(wirevault_core::item::parse_vault_folders(&plain).is_err());
+    let moved = vault::reseal_vault_folders(&old, &new, sealed, "v1", 3, 4).unwrap();
+    assert_eq!(moved.len(), sealed.len());
+    assert_eq!(
+        *vault::open_vault_folders(&new, &moved, "v1", 4).unwrap(),
+        plain
+    );
+    for (key, id, from) in [(&new, "v1", 3), (&old, "v2", 3), (&old, "v1", 2)] {
+        assert_eq!(
+            vault::reseal_vault_folders(key, &new, sealed, id, from, 4).unwrap_err(),
+            wirevault_core::CoreError::Decrypt
+        );
+    }
+    // No size limit either.
+    let big = vec![b'x'; vault::MAX_SEALED_VAULT_FOLDERS];
+    let sealed = seal(&old, &big, &aad::vault_folders("v1", 3)).unwrap();
+    let moved = vault::reseal_vault_folders(&old, &new, &sealed, "v1", 3, 4).unwrap();
+    assert_eq!(moved.len(), sealed.len());
 }
 
 #[test]
