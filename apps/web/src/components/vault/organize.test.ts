@@ -256,6 +256,18 @@ test('a folder is renamed and moved within its vault, never into itself or its s
 	await click('[data-testid=folder-submit]');
 	expect(items.vaults[0].folders[0]).toEqual({ ...TREE[0], name: 'Omega' });
 
+	// An icon of the set, shown in the sidebar, and none again.
+	await listMenu(en.organize.rename);
+	await click('[data-testid=folder-icon]');
+	await click('[data-testid=folder-icon-server]');
+	await click('[data-testid=folder-submit]');
+	expect(items.vaults[0].folders[0].icon).toBe('lucide:server');
+	expect(q('[data-testid=folder-a] .lucide-server')).not.toBeNull();
+	await listMenu(en.organize.rename);
+	await click('[data-testid=folder-icon-remove]');
+	await click('[data-testid=folder-submit]');
+	expect(items.vaults[0].folders[0]).not.toHaveProperty('icon');
+
 	await listMenu(en.organize.move);
 	expect(options('[data-testid=folder-parent]')).toEqual([
 		en.organize.topLevel,

@@ -157,6 +157,7 @@ async function mountVault(url = '/', host?: AppHost) {
 				'connect-extension',
 			].map((name) => ({ path: `/${name}`, name, component: stub })),
 			{ path: '/orgs', component: stub },
+			{ path: '/orgs/:orgId', name: 'org', component: stub },
 		],
 	});
 	testRouter = router;
@@ -374,6 +375,28 @@ test('the type chooser filters by name and links to the own types', async () => 
 	await vi.waitFor(() =>
 		expect(testRouter.currentRoute.value.name).toBe('settings')
 	);
+	expect(testRouter.currentRoute.value.query).toEqual({
+		tab: 'types',
+		new: '1',
+	});
+});
+
+test('in an org vault the type chooser leads to the templates of that org', async () => {
+	await mountVault();
+	const orgs = useOrgsStore();
+	const org = orgs.orgs.find((o) => o.id === 'o1')!;
+	org.role = 'member';
+	await click('[data-testid=vault-v2]');
+	await click('[data-testid=new-item]');
+	expect(q('[data-testid=chooser-create]')).toBeNull();
+	org.role = 'admin';
+	await flushPromises();
+	expect(q('[data-testid=chooser-create]')!.textContent).toContain(org.name);
+	await click('[data-testid=chooser-create]');
+	await vi.waitFor(() =>
+		expect(testRouter.currentRoute.value.name).toBe('org')
+	);
+	expect(testRouter.currentRoute.value.params.orgId).toBe(org.id);
 	expect(testRouter.currentRoute.value.query.tab).toBe('types');
 });
 

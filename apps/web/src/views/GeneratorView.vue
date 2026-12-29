@@ -1,6 +1,7 @@
 <script setup lang="ts">
-	import { ref, useTemplateRef } from 'vue';
+	import { onMounted, ref, useTemplateRef } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { RefreshCw, Trash2 } from '@lucide/vue';
 	import { Button, CopyButton } from '@wirecore/wirelayer-vue';
 	import GeneratorPanel from '@wirevault/ui/GeneratorPanel.vue';
@@ -9,6 +10,11 @@
 	import SettingsCard from '../components/settings/SettingsCard.vue';
 
 	const { t, d } = useI18n();
+	const items = useItemsStore();
+	// Opened first (a reload): the sidebar needs the vaults.
+	onMounted(() => {
+		if (!items.vaults.length) void items.load().catch(() => {});
+	});
 	const store = useGeneratorStore();
 	const panel = useTemplateRef<{ generate(): Promise<void> }>('panel');
 	const result = ref<{ value: string } | null>(null);

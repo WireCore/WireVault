@@ -48,9 +48,13 @@
 
 	const fieldCount = (def: { sections: { fields: unknown[] }[] }) =>
 		def.sections.reduce((n, s) => n + s.fields.length, 0);
+	// The org of the vault, none for a private one.
+	const org = computed(() => {
+		const vault = items.vaults.find((v) => v.id === props.vaultId);
+		return orgs.orgs.find((o) => o.id === vault?.orgId);
+	});
 	const groups = computed(() => {
-		const orgId = items.vaults.find((v) => v.id === props.vaultId)?.orgId;
-		const org = orgs.orgs.find((o) => o.id === orgId)?.name ?? '';
+		const orgId = org.value?.id;
 		const template = (
 			e: ReturnType<typeof data.templates>[number]
 		): Card => ({
@@ -85,7 +89,9 @@
 			},
 			{
 				key: 'org',
-				title: org ? t('typeChooser.ofOrg', { org }) : '',
+				title: org.value
+					? t('typeChooser.ofOrg', { org: org.value.name })
+					: '',
 				cards: orgId
 					? data.templates({ kind: 'org', orgId }).map(template)
 					: [],
@@ -106,11 +112,23 @@
 		open.value = false;
 		emit('choose', value);
 	}
-	// The web settings hold the editor for own types; the desktop has none.
-	const canCreate = useAppHost().kind !== 'desktop';
+	// A new type belongs to the owner of the vault: to its org, on the org's
+	// page, or to the user, in the web settings (the desktop has no editor
+	// there).
+	const desktop = useAppHost().kind === 'desktop';
+	const canCreate = computed(() =>
+		org.value
+			? data.canEdit({ kind: 'org', orgId: org.value.id })
+			: !desktop
+	);
 	function createType() {
+		const query = { tab: 'types', new: '1' };
 		open.value = false;
-		void router.push({ name: 'settings', query: { tab: 'types' } });
+		void router.push(
+			org.value
+				? { name: 'org', params: { orgId: org.value.id }, query }
+				: { name: 'settings', query }
+		);
 	}
 </script>
 
@@ -181,9 +199,15 @@
 						:leading-icon="Shapes"
 						data-testid="chooser-create"
 						@click="createType"
-						>{{ t('typeChooser.create') }}</Button
+						>{{
+							org
+								? t('typeChooser.createOrg', { org: org.name })
+								: t('typeChooser.create')
+						}}</Button
 					>
-					<span v-else />
+					<span v-else class="text-xs text-muted">{{
+						org && t('typeChooser.adminsOnly', { org: org.name })
+					}}</span>
 					<Button
 						variant="secondary"
 						data-testid="chooser-cancel"

@@ -2,7 +2,13 @@
 /// parent. A parent that is not in the list counts as the top level, and a
 /// circle in the data ends at the first repeat.
 
-export type Node = { id: string; parentId: string | null; name: string };
+export type Node = {
+	id: string;
+	parentId: string | null;
+	name: string;
+	/// Its own picture or icon, unchecked: read with `itemIcon`.
+	icon?: unknown;
+};
 export type Branch<T extends Node = Node> = T & { children: Branch<T>[] };
 
 const byName = (a: { name: string }, b: { name: string }) =>

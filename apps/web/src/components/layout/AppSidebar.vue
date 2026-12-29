@@ -57,6 +57,7 @@
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 	import { useSessionStore } from '@wirevault/client/stores/session';
 	import InfoButton from './InfoButton.vue';
+	import { avatarIcon, lucideIcon } from '@wirevault/ui/icons';
 	import { useNavAct, useNavStore, type NavAction } from './nav';
 	import SidebarTree from './SidebarTree.vue';
 
@@ -421,9 +422,15 @@
 							size="sm"
 							variant="text"
 							:leading-icon="
-								v.icon ? undefined : group.org ? Vault : Lock
+								avatarIcon(v.icon ?? undefined).src
+									? undefined
+									: (lucideIcon(v.icon) ??
+										(group.org ? Vault : Lock))
 							"
-							:class="[...row(isVault(v.id)), 'ps-7']"
+							:class="[
+								...row(isVault(v.id)),
+								group.org && 'ps-7',
+							]"
 							:title="v.name"
 							:data-testid="`vault-${v.id}`"
 							:aria-pressed="isVault(v.id)"
@@ -436,11 +443,15 @@
 								})
 							"
 							><img
-								v-if="v.icon"
-								:src="v.icon"
+								v-if="avatarIcon(v.icon ?? undefined).src"
+								:src="v.icon!"
 								alt=""
 								class="size-5 shrink-0 rounded-[5px] object-cover"
-							/><span class="min-w-0 truncate"
+							/><span
+								class="min-w-0 truncate"
+								:class="{
+									'me-7': !group.org && v.folders.length,
+								}"
 								>{{ v.name
 								}}<template v-if="!rotating(v) && v.keyStale">
 									({{
@@ -453,13 +464,16 @@
 								>{{ counts.get(v.id)?.all }}</span
 							></Button
 						>
+						<!-- In the indent of an org's vault; a private one is
+						in line with the orgs, its chevron before the count. -->
 						<IconButton
 							v-if="v.folders.length"
 							size="xs"
 							variant="text"
 							:icon="ChevronRight"
 							:label="t('vault.openFolders', { name: v.name })"
-							class="absolute start-0.5 top-1/2 size-6 -translate-y-1/2 text-muted transition-transform aria-expanded:rotate-90"
+							class="absolute top-1/2 size-6 -translate-y-1/2 text-muted transition-transform aria-expanded:rotate-90"
+							:class="group.org ? 'start-0.5' : 'end-9'"
 							:data-testid="`vault-open-${v.id}`"
 							:aria-expanded="isOpen(v.id)"
 							@click="toggleVault(v.id)"
@@ -472,7 +486,8 @@
 						:id="v.id"
 						kind="vault"
 						:rotating="!!v.rotating"
-						class="ps-[3.25rem] pe-2.5 text-xs text-muted"
+						class="pe-2.5 text-xs text-muted"
+						:class="group.org ? 'ps-[3.25rem]' : 'ps-[2.125rem]'"
 					/>
 					<SidebarTree
 						v-if="v.folders.length && isOpen(v.id)"
@@ -481,7 +496,7 @@
 						:label="t('vault.openFolders', { name: v.name })"
 						:icon="FolderIcon"
 						kind="folder"
-						class="[--inset:24px]"
+						:class="group.org ? '[--inset:24px]' : '[--inset:6px]'"
 						:counts="counts.get(v.id)!.folders"
 						:selected="
 							filter.kind === 'folder' && filter.vaultId === v.id

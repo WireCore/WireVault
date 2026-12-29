@@ -1,7 +1,7 @@
 <script setup lang="ts">
-	import { ref, useTemplateRef, watch } from 'vue';
+	import { ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
-	import { ImagePlus, Vault } from '@lucide/vue';
+	import { Vault } from '@lucide/vue';
 	import {
 		Alert,
 		Button,
@@ -14,7 +14,7 @@
 		type VaultInfo,
 	} from '@wirevault/client/stores/items';
 	import { useErrorText } from '@wirevault/ui/errorText';
-	import { vaultIcon } from '../../lib/vaultIcon';
+	import IconPicker from './IconPicker.vue';
 
 	// A new vault of the org `orgId`, or the name and picture of `vault`; a
 	// private vault keeps its name.
@@ -31,7 +31,6 @@
 
 	const name = ref('');
 	const icon = ref<string | null>(null);
-	const file = useTemplateRef('file');
 	const error = ref('');
 	const busy = ref(false);
 
@@ -42,20 +41,6 @@
 		name.value = vault?.name ?? '';
 		icon.value = vault?.icon ?? null;
 	});
-
-	async function pick(event: Event) {
-		const input = event.target as HTMLInputElement;
-		const chosen = input.files?.[0];
-		// The same file can be chosen again.
-		input.value = '';
-		if (!chosen) return;
-		error.value = '';
-		try {
-			icon.value = await vaultIcon(chosen);
-		} catch {
-			error.value = t('vault.iconUnreadable');
-		}
-	}
 
 	async function submit() {
 		busy.value = true;
@@ -94,56 +79,27 @@
 			:title="t(mode === 'new' ? 'vault.newVault' : 'vault.renameVault')"
 		>
 			<form class="flex flex-col gap-3" @submit.prevent="submit">
-				<div class="flex items-center gap-4">
-					<img
-						v-if="icon"
-						:src="icon"
-						:alt="t('vault.icon')"
-						class="size-16 shrink-0 rounded-xl object-cover"
-						data-testid="vault-icon"
+				<div class="flex items-end gap-4">
+					<IconPicker
+						v-model="icon"
+						name="vault-icon"
+						:fallback="Vault"
+						@unreadable="error = t('vault.iconUnreadable')"
 					/>
-					<span
-						v-else
-						class="flex size-16 shrink-0 items-center justify-center rounded-xl bg-line text-muted"
-						aria-hidden="true"
-						><Vault class="size-7"
-					/></span>
-					<div class="flex flex-wrap gap-2">
-						<Button
-							variant="secondary"
-							size="sm"
-							:leading-icon="ImagePlus"
-							data-testid="vault-icon-choose"
-							@click="file?.click()"
-							>{{ t('vault.iconChoose') }}</Button
-						>
-						<Button
-							v-if="icon"
-							variant="text"
-							size="sm"
-							data-testid="vault-icon-remove"
-							@click="icon = null"
-							>{{ t('vault.iconRemove') }}</Button
-						>
-					</div>
-					<input
-						ref="file"
-						type="file"
-						accept="image/png,image/jpeg,image/webp"
-						class="hidden"
-						data-testid="vault-icon-file"
-						@change="pick"
-					/>
+					<label
+						v-if="mode === 'new' || vault?.orgId"
+						class="flex min-w-0 flex-1 flex-col gap-1"
+					>
+						<span class="text-sm font-medium">{{
+							t('vault.vaultName')
+						}}</span>
+						<Input
+							v-model="name"
+							data-testid="vault-name"
+							required
+						/>
+					</label>
 				</div>
-				<label
-					v-if="mode === 'new' || vault?.orgId"
-					class="flex flex-col gap-1"
-				>
-					<span class="text-sm font-medium">{{
-						t('vault.vaultName')
-					}}</span>
-					<Input v-model="name" data-testid="vault-name" required />
-				</label>
 				<Alert v-if="error" status="danger" data-testid="vault-error">{{
 					error
 				}}</Alert>

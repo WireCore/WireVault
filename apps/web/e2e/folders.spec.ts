@@ -55,6 +55,11 @@ initSync({
 	),
 });
 
+const PIXEL = Buffer.from(
+	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+	'base64'
+);
+
 test.setTimeout(180_000);
 
 test.beforeEach(() => {
@@ -340,8 +345,14 @@ test('folders of a vault through the page: create, fill, drag, rename, move, del
 
 	await (await vaultMenu(page, 'level.rename')).click();
 	await page.getByTestId('folder-name').fill('Kundin');
+	// An icon of the set, chosen in a layer above the dialog.
+	await page.getByTestId('folder-icon').click();
+	await page.getByTestId('folder-icon-briefcase').click();
+	await expect(page.getByTestId('folder-icon-remove')).toBeVisible();
 	await page.getByTestId('folder-submit').click();
 	await expect(treeNode(page, 'Kundin')).toBeVisible();
+	const briefcase = treeNode(page, 'Kundin').locator('.lucide-briefcase');
+	await expect(briefcase).toBeVisible();
 
 	// Neither itself nor what lies below it is offered as the new place.
 	await treeNode(page, 'Projekte').click();
@@ -378,6 +389,7 @@ test('folders of a vault through the page: create, fill, drag, rename, move, del
 	await page.keyboard.press('ArrowDown');
 	await page.keyboard.press('Enter');
 	await expect(row(page, 'Angebot')).toBeVisible();
+	await expect(briefcase).toBeVisible();
 	await expect(row(page, OWN_ITEM)).toHaveCount(0);
 
 	// Deleting asks, names the subfolders and keeps the entries.
@@ -426,7 +438,18 @@ test('nested collections, and what a reader sees of the folders of an organisati
 	const user = page.getByTestId('collections-user');
 	await page.getByTestId('collection-new-user').click();
 	await page.getByTestId('collection-name').fill('Kunden');
+	// A picture of one's own.
+	const chooser = page.waitForEvent('filechooser');
+	await page.getByTestId('collection-icon').click();
+	await page.getByTestId('collection-icon-upload').click();
+	await (
+		await chooser
+	).setFiles({ name: 'icon.png', mimeType: 'image/png', buffer: PIXEL });
+	await expect(page.getByTestId('collection-icon-remove')).toBeVisible();
 	await page.getByTestId('collection-submit').click();
+	await expect(
+		treeNode(page, 'Kunden').locator('img[src^="data:image/"]')
+	).toBeVisible();
 	await user.getByText('Kunden', { exact: true }).click();
 	await (await vaultMenu(page, 'level.new')).click();
 	await page.getByTestId('collection-name').fill('Nord');

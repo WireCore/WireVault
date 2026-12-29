@@ -19,7 +19,6 @@
 	import ServiceAccounts from './ServiceAccounts.vue';
 	import SettingsCard from '../settings/SettingsCard.vue';
 	import SiemWebhooks from '../settings/SiemWebhooks.vue';
-	import TemplateList from '../types/TemplateList.vue';
 
 	const props = defineProps<{ org: OrgInfo }>();
 	const emit = defineEmits<{ changed: [] }>();
@@ -191,10 +190,6 @@
 				>
 				<p class="m-0 text-muted">{{ t('orgs.exportAllowedHint') }}</p>
 			</div>
-		</SettingsCard>
-
-		<SettingsCard :title="t('types.orgTitle')" :hint="t('types.orgHint')">
-			<TemplateList :scope="{ kind: 'org', orgId: org.id }" />
 		</SettingsCard>
 
 		<SettingsCard

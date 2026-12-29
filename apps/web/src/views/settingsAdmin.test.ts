@@ -197,6 +197,17 @@ test('auto-lock time is saved and language switches', async () => {
 	expect(wrapper.text()).toContain(de.settings.languageTitle);
 });
 
+test('the color scheme is chosen in the settings and kept on the device', async () => {
+	const root = document.documentElement;
+	const { wrapper } = await mountView(SettingsView, '/home?tab=appearance');
+	await wrapper.get('[data-testid=mode-dark]').setValue();
+	expect(root.dataset.mode).toBe('dark');
+	expect(localStorage.getItem('wirevault.mode')).toBe('dark');
+	await wrapper.get('[data-testid=mode-system]').setValue();
+	expect(root.dataset.mode).toBeUndefined();
+	expect(localStorage.getItem('wirevault.mode')).toBeNull();
+});
+
 test('invite without SMTP shows a copyable link; with SMTP shows "sent"', async () => {
 	admin.listUsers.mockResolvedValue([]);
 	admin.listInvites.mockResolvedValue([]);

@@ -1173,6 +1173,10 @@ test('a vault picture is sealed and opened with the vault key; anything but a sm
 	expect(crypto.openVaultIcon).toHaveBeenCalledWith(60, 'v1', 1, 'sealed');
 	expect(await load('https://tracker.example/x.png')).toBeNull();
 	expect(await load('data:image/svg+xml;base64,AAAA')).toBeNull();
+	// An icon of the set, also one only a later client knows.
+	expect(await load('lucide:server')).toBe('lucide:server');
+	expect(await load('lucide:later-one')).toBe('lucide:later-one');
+	expect(await load('lucide:<svg>')).toBeNull();
 
 	crypto.sealVaultIcon.mockResolvedValue('sealed-2');
 	api.updateVault.mockResolvedValue({ revision: 2 });

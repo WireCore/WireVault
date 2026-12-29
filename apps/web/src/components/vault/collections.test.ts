@@ -308,7 +308,8 @@ test('org collections are created, renamed and deleted by owners and admins only
 		null,
 		'Family',
 		null,
-		expect.any(String)
+		expect.any(String),
+		undefined
 	);
 
 	// Renamed where it lies.
@@ -325,8 +326,16 @@ test('org collections are created, renamed and deleted by owners and admins only
 		'oc2',
 		'Printers',
 		'oc9',
+		undefined,
 		undefined
 	);
+
+	// An icon of the set, sent only because it changed.
+	await menu(en.organize.rename);
+	await click('[data-testid=collection-icon]');
+	await click('[data-testid=collection-icon-printer]');
+	await click('[data-testid=collection-submit]');
+	expect(save.mock.lastCall![5]).toBe('lucide:printer');
 
 	await menu(en.organize.deleteConfirm);
 	expect(q('[role=dialog]')!.textContent).toContain('Printers');
@@ -368,7 +377,8 @@ test('collections nest: new below the open one, moved within their scope, a pare
 		null,
 		'Köln',
 		'c1',
-		expect.any(String)
+		expect.any(String),
+		undefined
 	);
 
 	await menu(en.organize.move);
@@ -385,6 +395,7 @@ test('collections nest: new below the open one, moved within their scope, a pare
 		'c1',
 		'Clients',
 		'c3',
+		undefined,
 		undefined
 	);
 
@@ -446,6 +457,7 @@ test('a collection dialog sent again keeps what others changed meanwhile, and wr
 		'c1',
 		'Customers',
 		'c2',
+		undefined,
 		undefined
 	);
 
@@ -461,6 +473,7 @@ test('a collection dialog sent again keeps what others changed meanwhile, and wr
 		'c1',
 		'Buyers',
 		'c2',
+		undefined,
 		undefined
 	);
 
@@ -472,7 +485,13 @@ test('a collection dialog sent again keeps what others changed meanwhile, and wr
 	const id = save.mock.lastCall![4]!;
 	save.mockResolvedValueOnce(id);
 	await submit();
-	expect(save.mock.lastCall).toEqual([scope, null, 'Berlin', 'c1', id]);
+	expect(save.mock.lastCall!.slice(0, 5)).toEqual([
+		scope,
+		null,
+		'Berlin',
+		'c1',
+		id,
+	]);
 
 	save.mockClear();
 	// The chosen parent goes, then the collection itself.

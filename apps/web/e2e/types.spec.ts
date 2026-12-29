@@ -89,7 +89,7 @@ test('A creates the organisation, B joins and both hold the all-members team key
 });
 
 test('A creates an org template with a required field and an org vault B may write to', async () => {
-	await openOrg(a, ORG, 'Policies');
+	await openOrg(a, ORG, 'Templates');
 	await a.getByTestId('template-new').click();
 	await editor(a).getByTestId('template-name').fill(TYPE);
 	await editor(a).getByTestId('template-icon').selectOption('server');
@@ -132,7 +132,7 @@ test('B creates an item of the org type: saving without the required field fails
 });
 
 test('A adds a field to the template: after a reload B sees it empty and the old value stays', async () => {
-	await openOrg(a, ORG, 'Policies');
+	await openOrg(a, ORG, 'Templates');
 	await templateRow(a, TYPE).getByRole('button', { name: 'Edit' }).click();
 	await addTemplateField(a, 'Port');
 	await editor(a).getByTestId('template-save').click();
@@ -147,6 +147,41 @@ test('A adds a field to the template: after a reload B sees it empty and the old
 	await shot(b, 'type-new-field');
 	await b.getByTestId('cancel').click();
 	await expect(b.getByTestId('item-detail')).toBeVisible();
+});
+
+test('"Create a type" goes to the owner of the vault: its org or the own settings', async () => {
+	const chooserIn = async (page: Page, vault: string) => {
+		await begin(page);
+		await page
+			.getByTestId(/^group-/)
+			.getByRole('button', { name: vault })
+			.first()
+			.click();
+		await page.getByTestId('new-item').click();
+		await expect(page.getByTestId('type-chooser')).toBeVisible();
+	};
+	await chooserIn(a, VAULT);
+	await a
+		.getByRole('button', { name: `Create a template for ${ORG}` })
+		.click();
+	await expect(a).toHaveURL(new RegExp(`/orgs/${orgId}\\?tab=types`));
+	await expect(editor(a)).toBeVisible();
+	await editor(a).getByRole('button', { name: 'Cancel' }).click();
+	await expect(templateRow(a, TYPE)).toBeVisible();
+
+	// A member cannot change the org's templates.
+	await chooserIn(b, VAULT);
+	await expect(b.getByTestId('chooser-create')).toHaveCount(0);
+	await b.keyboard.press('Escape');
+
+	await a.getByTestId('group-private').getByRole('button').first().click();
+	await a.getByTestId('new-item').click();
+	await a.getByRole('button', { name: 'Create a type' }).click();
+	await expect(a).toHaveURL(/\/settings\?tab=types/);
+	await expect(editor(a)).toBeVisible();
+	await editor(a).getByRole('button', { name: 'Cancel' }).click();
+	await a.getByRole('link', { name: `Templates of ${ORG}` }).click();
+	await expect(templateRow(a, TYPE)).toBeVisible();
 });
 
 test('a personal type works in the private vault', async () => {

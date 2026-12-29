@@ -59,6 +59,7 @@ export const useDataStore = defineStore('data', () => {
 			id,
 			parentId: def.parentId ?? null,
 			name: def.name,
+			icon: def.icon,
 		}));
 
 	/// The user writes the own data vault; an org's only its owners and
@@ -190,13 +191,15 @@ export const useDataStore = defineStore('data', () => {
 	/// `parentId`: the collection it lies in (null: the top level), never
 	/// itself or one below it (`COLLECTION_CYCLE`). `newId` creates it under
 	/// that id; one another device made under it first counts as made and
-	/// stays as it is.
+	/// stays as it is. `icon`: its picture or icon (null: none), unset to
+	/// leave it.
 	async function saveCollection(
 		scope: DataScope,
 		id: string | null,
 		name: string,
 		parentId: string | null,
-		newId?: string
+		newId?: string,
+		icon?: string | null
 	) {
 		const current = id ? stored(scope, id).record : undefined;
 		if (current && current.kind !== 'collection')
@@ -214,6 +217,7 @@ export const useDataStore = defineStore('data', () => {
 			kind: 'collection' as const,
 			name,
 			parentId: parentId ?? undefined,
+			...(icon !== undefined && { icon: icon ?? undefined }),
 		};
 		try {
 			return await put(scope, id, record, newId);

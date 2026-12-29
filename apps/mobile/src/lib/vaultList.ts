@@ -1,3 +1,4 @@
+import { itemIcon } from '@wirevault/client/lib/imageData';
 import {
 	countIn,
 	placesPerVault,
@@ -129,7 +130,7 @@ function treeRows(
 	const counts = countIn(nodes, placed);
 	const rows: ScopeChoice[] = [];
 	const walk = (branches: Branch[], names: string[]) => {
-		for (const { id, name, children } of branches) {
+		for (const { id, name, icon, children } of branches) {
 			const path = [...names, name];
 			rows.push({
 				scope: scope(id),
@@ -137,6 +138,7 @@ function treeRows(
 				path: path.join(' / '),
 				level: names.length,
 				count: counts.get(id) ?? 0,
+				icon: itemIcon({ icon }),
 			});
 			walk(children, path);
 		}

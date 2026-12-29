@@ -79,6 +79,30 @@
 			},
 			"hint": "Die WireVault-CLI und WireTerm lesen Einträge über die App. Jede Anfrage fragt dich vorher."
 		},
+		"mcp": {
+			"title": "KI-Zugriffe (MCP)",
+			"hint": "Welche KI-Programme WireVault auf diesem Rechner benutzt haben.",
+			"none": "Noch keine Zugriffe. Mit der WireVault-CLI kann ein KI-Programm Einträge finden und benutzen, ohne Passwörter zu sehen. Trag dafür in seinen MCP-Einstellungen ein:",
+			"error": "Das Protokoll der CLI ließ sich nicht lesen.",
+			"programs": "Programme",
+			"program": "Programm",
+			"all": "Alle Programme",
+			"used": "{count} Zugriff, zuletzt {at} | {count} Zugriffe, zuletzt {at}",
+			"calls": "Letzte Zugriffe",
+			"failed": "fehlgeschlagen",
+			"note": "Aus dem Protokoll der WireVault-CLI, ohne Passwörter und Suchbegriffe. Den Namen gibt jedes Programm selbst an.",
+			"tools": {
+				"list_vaults": "Tresore aufgelistet",
+				"search_items": "Einträge gesucht",
+				"get_item_metadata": "Eintrag angesehen, ohne Werte",
+				"run_with_secrets": "Befehl ausgeführt",
+				"inject_file": "Datei befüllt",
+				"generate_password": "Passwort erzeugt",
+				"create_item": "Eintrag angelegt",
+				"check_breach": "Auf Datenlecks geprüft",
+				"reveal_secret": "Wert im Klartext gelesen"
+			}
+		},
 		"extension": {
 			"title": "Browser-Extension",
 			"text": "Ist die App entsperrt, entsperrt sich die WireVault-Extension in deinem Browser über sie, ohne Master-Passwort. Dafür koppelst du die Extension einmal mit der App: Du startest die Kopplung in der Extension, beide zeigen denselben sechsstelligen Code, und du bestätigst ihn hier. Sperrst du die App, sperrt sich eine so entsperrte Extension mit.",

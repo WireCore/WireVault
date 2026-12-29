@@ -1,6 +1,7 @@
 <script setup lang="ts">
 	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Library } from '@lucide/vue';
 	import {
 		Alert,
 		Button,
@@ -18,7 +19,9 @@
 		type DataScope,
 	} from '@wirevault/client/stores/data';
 	import { useErrorText } from '@wirevault/ui/errorText';
+	import { itemIcon } from '@wirevault/client/lib/imageData';
 	import { useNavStore } from '../layout/nav';
+	import IconPicker from './IconPicker.vue';
 
 	const props = defineProps<{
 		mode: 'new' | 'rename' | 'move' | 'delete';
@@ -38,6 +41,9 @@
 	// once it is deleted elsewhere. A new one keeps its id for a second try.
 	const id = ref('');
 	const name = ref('');
+	const icon = ref<string | null>(null);
+	// As the dialog opened: only a change is saved.
+	let iconBefore: string | null = null;
 	const parent = ref('');
 	const error = ref('');
 	const busy = ref(false);
@@ -54,6 +60,11 @@
 			props.mode === 'new' ? uuidv7() : (props.collection?.id ?? '');
 		name.value =
 			props.mode === 'new' ? '' : (props.collection?.def.name ?? '');
+		iconBefore =
+			props.mode === 'new'
+				? null
+				: (itemIcon(props.collection?.def ?? {}) ?? null);
+		icon.value = iconBefore;
 		const at =
 			props.mode === 'new'
 				? props.parentId
@@ -86,7 +97,8 @@
 					live ? live.id : null,
 					mode === 'move' ? live!.def.name : name.value.trim(),
 					parentId,
-					live ? undefined : id.value
+					live ? undefined : id.value,
+					icon.value === iconBefore ? undefined : icon.value
 				);
 				// Shown in the sidebar, wherever it lies now.
 				nav.reveal(
@@ -110,20 +122,28 @@
 				<p v-if="mode === 'delete'">
 					{{ t('collections.deleteBody', { name, n: below }, below) }}
 				</p>
-				<label
+				<div
 					v-if="mode === 'new' || mode === 'rename'"
-					class="flex flex-col gap-1"
+					class="flex items-end gap-4"
 				>
-					<span class="text-sm font-medium">{{
-						t('collections.name')
-					}}</span>
-					<Input
-						v-model="name"
-						data-testid="collection-name"
-						maxlength="100"
-						required
+					<IconPicker
+						v-model="icon"
+						name="collection-icon"
+						:fallback="Library"
+						@unreadable="error = t('vault.iconUnreadable')"
 					/>
-				</label>
+					<label class="flex min-w-0 flex-1 flex-col gap-1">
+						<span class="text-sm font-medium">{{
+							t('collections.name')
+						}}</span>
+						<Input
+							v-model="name"
+							data-testid="collection-name"
+							maxlength="100"
+							required
+						/>
+					</label>
+				</div>
 				<label
 					v-if="mode === 'move' || (mode === 'new' && parents.length)"
 					class="flex flex-col gap-1"

@@ -11,7 +11,7 @@ import * as attachmentApi from '../lib/attachmentApi';
 import { downloadOpened } from '../lib/attachmentDownload';
 import { ApiError, errorCode } from '../lib/errors';
 import { safeFileName } from '../lib/fileName';
-import { isImageData } from '../lib/imageData';
+import { isIcon } from '../lib/imageData';
 import { onlineOnly, unreachable } from '../lib/offlineCache';
 import {
 	pendingStore,
@@ -792,7 +792,7 @@ export const useItemsStore = defineStore('items', () => {
 		const icon = await crypto
 			.openVaultIcon(key, v.id, v.keyVersion, v.icon)
 			.catch(() => '');
-		return isImageData(icon) ? icon : null;
+		return isIcon(icon) ? icon : null;
 	}
 
 	/// A vault's sealed folder tree; none stored is an empty one.

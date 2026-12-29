@@ -43,6 +43,7 @@ mod idle;
 mod ipc;
 mod listen;
 mod lockwatch;
+mod mcp_log;
 mod native_messaging;
 mod navigation;
 mod notify;
@@ -106,6 +107,7 @@ pub fn run() {
             idle::auto_lock_activity,
             idle::auto_lock_pending,
             clipboard::clipboard_copy,
+            mcp_log::mcp_log,
             notify::notify,
             update::update_check,
             update::update_install,

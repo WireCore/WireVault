@@ -10,6 +10,7 @@
 		Input,
 	} from '@wirecore/wirelayer-vue';
 	import { itemIcon } from '@wirevault/client/lib/imageData';
+	import { avatarIcon } from '@wirevault/ui/icons';
 	import type { DecryptedItem } from '@wirevault/client/stores/items';
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import ItemFields from '@wirevault/ui/ItemFields.vue';
@@ -346,7 +347,7 @@
 									aria-hidden="true"
 									shape="square"
 									:name="e.item.title || t('vault.untitled')"
-									:src="itemIcon(e.item)"
+									v-bind="avatarIcon(itemIcon(e.item))"
 									class="shrink-0"
 								/>
 								<span class="flex min-w-0 flex-1 flex-col">

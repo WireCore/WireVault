@@ -1,5 +1,5 @@
 import { Text } from '@wirecore/wirelayer-native';
-import { itemIcon } from '@wirevault/client/lib/imageData';
+import { isImageData, itemIcon } from '@wirevault/client/lib/imageData';
 import type { DecryptedItem } from '@wirevault/client/stores/items';
 import {
 	BadgeCheck,
@@ -17,10 +17,11 @@ import {
 } from 'lucide-react-native';
 import { Image, View } from 'react-native';
 import { initials } from '../../lib/vaultList';
+import { lucideIcon } from '../ui/icons';
 import { useColor } from '../ui/useColor';
 
 // A login shows letters of its title (no logos of other sites), the other
-// types an icon (M-Tresor); its own picture comes first.
+// types an icon (M-Tresor); its own picture or icon comes first.
 export const ICONS: Record<string, LucideIcon> = {
 	note: FileText,
 	card: CreditCard,
@@ -43,9 +44,9 @@ export function ItemTile({
 	large?: boolean;
 }) {
 	const color = useColor('text-fg');
-	const Icon = ICONS[entry.item.type];
 	const picture = itemIcon(entry.item);
-	if (picture)
+	const Icon = lucideIcon(picture) ?? ICONS[entry.item.type];
+	if (picture && isImageData(picture))
 		return (
 			<Image
 				aria-hidden

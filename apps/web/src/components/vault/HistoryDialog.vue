@@ -15,6 +15,7 @@
 		type DecryptedItem,
 	} from '@wirevault/client/stores/items';
 	import { useVaultStore } from '@wirevault/client/stores/vault';
+	import OwnIcon from '@wirevault/ui/OwnIcon.vue';
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import { useTypeLabels } from '@wirevault/ui/itemTypes';
 	import { canEditItem, diffItems } from './model';
@@ -260,11 +261,10 @@
 										>
 									</th>
 									<td class="py-3 pe-3 break-all">
-										<img
+										<OwnIcon
 											v-if="diff.version?.type === 'icon'"
-											:src="String(diff.version.value)"
-											:alt="t('editor.icon')"
-											class="size-10 rounded-lg object-cover"
+											:icon="String(diff.version.value)"
+											class="size-10"
 										/>
 										<template v-else-if="diff.version">{{
 											shown(diff.version, diff.id)
@@ -274,11 +274,10 @@
 										}}</span>
 									</td>
 									<td class="py-3 break-all">
-										<img
+										<OwnIcon
 											v-if="diff.current?.type === 'icon'"
-											:src="String(diff.current.value)"
-											:alt="t('editor.icon')"
-											class="size-10 rounded-lg object-cover"
+											:icon="String(diff.current.value)"
+											class="size-10"
 										/>
 										<template v-else-if="diff.current">{{
 											shown(diff.current, diff.id)

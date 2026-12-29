@@ -15,6 +15,8 @@ import {
 	Users,
 	type LucideIcon,
 } from 'lucide-react-native';
+import { isImageData } from '@wirevault/client/lib/imageData';
+import { lucideIcon } from '../ui/icons';
 import { useMemo, useState } from 'react';
 import {
 	Image,
@@ -417,7 +419,7 @@ function Choice({
 }) {
 	const { scope, name, path, level, count, icon } = choice;
 	const color = useColor('text-fg');
-	const Icon = ICONS[scope.kind];
+	const Icon = lucideIcon(icon) ?? ICONS[scope.kind];
 	const node = scope.kind === 'folder' || scope.kind === 'collection';
 	const id = node ? `${scope.kind}-${org ? `${org.id}-` : ''}${path}` : name;
 	return (
@@ -433,7 +435,7 @@ function Choice({
 				style={{ paddingLeft: 12 + 16 * Math.min(level, MAX_INDENT) }}
 				testID={`scope-${id}`}
 			>
-				{icon ? (
+				{icon && isImageData(icon) ? (
 					<Image
 						source={{ uri: icon }}
 						className="size-5 rounded"

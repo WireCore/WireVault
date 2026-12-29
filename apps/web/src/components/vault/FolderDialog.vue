@@ -1,6 +1,7 @@
 <script setup lang="ts">
 	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { Folder } from '@lucide/vue';
 	import {
 		Alert,
 		Button,
@@ -13,7 +14,9 @@
 	import { uuidv7 } from '@wirevault/client/lib/uuid';
 	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useErrorText } from '@wirevault/ui/errorText';
+	import { itemIcon } from '@wirevault/client/lib/imageData';
 	import { useNavStore } from '../layout/nav';
+	import IconPicker from './IconPicker.vue';
 
 	const props = defineProps<{
 		mode: 'new' | 'rename' | 'move';
@@ -31,6 +34,9 @@
 	// is deleted elsewhere. A new one keeps its id for a second try.
 	const id = ref('');
 	const name = ref('');
+	const icon = ref<string | null>(null);
+	// As the dialog opened: only a change is saved.
+	let iconBefore: string | null = null;
 	const parent = ref('');
 	const error = ref('');
 	const busy = ref(false);
@@ -47,6 +53,11 @@
 		error.value = '';
 		id.value = props.mode === 'new' ? uuidv7() : (props.folder?.id ?? '');
 		name.value = props.mode === 'rename' ? (props.folder?.name ?? '') : '';
+		iconBefore =
+			props.mode === 'rename'
+				? (itemIcon(props.folder ?? {}) ?? null)
+				: null;
+		icon.value = iconBefore;
 		const at =
 			props.mode === 'new' ? props.folder?.id : props.folder?.parentId;
 		// An unknown parent counts as the top level.
@@ -70,6 +81,15 @@
 				...(mode !== 'move' && { name: name.value.trim() }),
 				...(mode !== 'rename' && { parentId }),
 			};
+			// Without the key once the icon is gone, not with an empty one.
+			const changed = <T extends Node>(f: T): T => {
+				const next = { ...f, ...change };
+				if (icon.value !== iconBefore) {
+					if (icon.value) next.icon = icon.value;
+					else delete next.icon;
+				}
+				return next;
+			};
 			await items.changeFolders(props.vaultId, (list) => {
 				const has = (one: string) => list.some((f) => f.id === one);
 				// Deleted elsewhere meanwhile: nothing to change any more.
@@ -80,8 +100,11 @@
 					throw new Error('ITEM_NOT_FOUND');
 				// A new one is there if only the answer was lost.
 				return has(own)
-					? list.map((f) => (f.id === own ? { ...f, ...change } : f))
-					: [...list, { id: own, parentId, name: name.value.trim() }];
+					? list.map((f) => (f.id === own ? changed(f) : f))
+					: [
+							...list,
+							changed({ id: own, parentId, name: name.value }),
+						];
 			});
 			// Shown in the sidebar, wherever it lies now.
 			nav.reveal('vaults', [props.vaultId]);
@@ -103,17 +126,26 @@
 	<Dialog v-model:open="open">
 		<DialogContent :title="title">
 			<form class="flex flex-col gap-3" @submit.prevent="submit">
-				<label v-if="mode !== 'move'" class="flex flex-col gap-1">
-					<span class="text-sm font-medium">{{
-						t('organize.folderName')
-					}}</span>
-					<Input
-						v-model="name"
-						data-testid="folder-name"
-						maxlength="200"
-						required
+				<div v-if="mode !== 'move'" class="flex items-end gap-4">
+					<IconPicker
+						v-model="icon"
+						name="folder-icon"
+						:fallback="Folder"
+						small
+						@unreadable="error = t('vault.iconUnreadable')"
 					/>
-				</label>
+					<label class="flex min-w-0 flex-1 flex-col gap-1">
+						<span class="text-sm font-medium">{{
+							t('organize.folderName')
+						}}</span>
+						<Input
+							v-model="name"
+							data-testid="folder-name"
+							maxlength="200"
+							required
+						/>
+					</label>
+				</div>
 				<label v-if="mode !== 'rename'" class="flex flex-col gap-1">
 					<span class="text-sm font-medium">{{
 						t('organize.parentFolder')

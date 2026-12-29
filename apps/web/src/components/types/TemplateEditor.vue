@@ -40,7 +40,7 @@
 	const data = useDataStore();
 	const iconItems = [...TEMPLATE_ICONS.keys()].map((value) => ({
 		value,
-		label: t(`types.icons.${value}`),
+		label: t(`icons.${value}`),
 	}));
 
 	// A JSON round trip: plain objects the worker can receive.

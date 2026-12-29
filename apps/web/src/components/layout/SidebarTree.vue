@@ -2,6 +2,8 @@
 	import { computed, type Component } from 'vue';
 	import { Tree, type TreeNode } from '@wirecore/wirelayer-vue';
 	import { toTree, type Branch, type Node } from '@wirevault/client/lib/tree';
+	import { itemIcon } from '@wirevault/client/lib/imageData';
+	import OwnIcon from '@wirevault/ui/OwnIcon.vue';
 	import { useNavStore } from './nav';
 
 	/// The folders of a vault or the collections of a group in the sidebar.
@@ -23,6 +25,9 @@
 	}>();
 	const nav = useNavStore();
 
+	const icons = computed(
+		() => new Map(props.nodes.map((n) => [n.id, itemIcon(n)]))
+	);
 	const items = computed(() => {
 		// No `children` on the lowest level: an empty list shows a chevron.
 		const build = (level: Branch[]): TreeNode[] =>
@@ -91,10 +96,10 @@
 				:data-testid="`${kind}-${node.id}`"
 				class="flex h-full min-w-0 flex-1 items-center gap-2"
 				:title="node.label"
-				><component
-					:is="icon"
-					class="size-4 shrink-0 text-muted"
-					aria-hidden="true"
+				><OwnIcon
+					:icon="icons.get(node.id)"
+					:fallback="icon"
+					class="-mx-0.5 size-5 text-muted"
 				/><span class="min-w-0 truncate">{{ node.label }}</span
 				><span
 					v-if="counts.get(node.id)"

@@ -237,6 +237,11 @@ types and a test client (embedding the client in WireTerm:
 cargo run -p desktop-ipc --example client -- "$XDG_RUNTIME_DIR/wirevault/desktop.sock" list
 ```
 
+**AI access (MCP)** in the settings shows which AI programs used `wirevault mcp`
+on this computer and their last 100 calls, read from the CLI's log
+([cli.md](cli.md#mcp-ai-assistants)). Each program states its name itself, and
+the log is not tamper-proof.
+
 ## Unlocking the browser extension
 
 With "Mit der Browser-Extension zusammenarbeiten" (Einstellungen,

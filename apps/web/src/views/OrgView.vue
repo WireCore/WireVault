@@ -16,6 +16,8 @@
 	import InvitationList from '../components/org/InvitationList.vue';
 	import InviteDialog from '../components/org/InviteDialog.vue';
 	import MemberList from '../components/org/MemberList.vue';
+	import SettingsCard from '../components/settings/SettingsCard.vue';
+	import TemplateList from '../components/types/TemplateList.vue';
 	import OrgSettings from '../components/org/OrgSettings.vue';
 	import MembershipRecovery from '../components/org/MembershipRecovery.vue';
 	import RecoveryNotice from '../components/org/RecoveryNotice.vue';
@@ -55,6 +57,7 @@
 	const tabs = computed(() => [
 		'members',
 		'teams',
+		'types',
 		'settings',
 		...(manager.value ? ['audit'] : []),
 	]);
@@ -179,6 +182,9 @@
 						<TabsTrigger value="teams">{{
 							t('orgs.tabTeams')
 						}}</TabsTrigger>
+						<TabsTrigger value="types">{{
+							t('types.orgTitle')
+						}}</TabsTrigger>
 						<TabsTrigger value="settings">{{
 							t('orgs.tabSettings')
 						}}</TabsTrigger>
@@ -230,6 +236,18 @@
 							:user-id="session.user!.id"
 							:managed="!!org.wirecloud?.managed"
 						/>
+					</TabsContent>
+					<TabsContent value="types" class="pt-4">
+						<SettingsCard
+							:title="t('types.orgTitle')"
+							:hint="t('types.orgHint')"
+						>
+							<TemplateList
+								:scope="{ kind: 'org', orgId: org.id }"
+								:create="route.query.new === '1'"
+								@closed="router.replace({ query: { tab } })"
+							/>
+						</SettingsCard>
 					</TabsContent>
 					<TabsContent value="settings" class="pt-4">
 						<OrgSettings :org="org" @changed="refresh" />

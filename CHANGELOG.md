@@ -11,9 +11,12 @@ All notable changes to WireVault are documented here. The format follows
 - A page with a generator for passwords, passphrases and user names (a random
   word, a plus-addressed or a catch-all email address) in the web and the
   desktop app. The last 20 values stay in memory until the vault locks.
-- Vaults can have a picture. It is encrypted with the key of the vault.
+- Light, dark or the system's color scheme can be chosen in the settings of the web
+  and the desktop app.
+- The desktop app shows which AI programs used `wirevault mcp` on this computer.
+- Vaults, folders, collections and entries can have an icon: one of 56 to choose
+  from, or a picture of your own. It is encrypted like the name.
 - The account picture from WireCloud is shown instead of the initials.
-- An entry can have a picture of its own. It is encrypted with the entry.
 - An entry shows how many people it is shared with. A click opens the sharing.
 - Folders in vaults, with subfolders. Everyone with access to a vault sees the
   same folders, and everyone who may write in it can change them. In the web and
@@ -28,6 +31,8 @@ All notable changes to WireVault are documented here. The format follows
 
 ### Changed
 
+- The templates of an organisation have a tab of their own. "Create a type" for a
+  new entry leads there when the entry goes into a vault of the organisation.
 - The sidebar groups its pages: "Security" (security report, duplicates, emergency
   access) and "Manage" (organisations, export and import, instance). The settings
   are in the account menu.

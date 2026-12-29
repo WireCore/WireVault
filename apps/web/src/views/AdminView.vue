@@ -1,6 +1,7 @@
 <script setup lang="ts">
 	import { onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { useItemsStore } from '@wirevault/client/stores/items';
 	import {
 		Alert,
 		Avatar,
@@ -21,6 +22,11 @@
 	import { useSessionStore } from '@wirevault/client/stores/session';
 
 	const { t, locale } = useI18n();
+	const items = useItemsStore();
+	// Opened first (a reload): the sidebar needs the vaults.
+	onMounted(() => {
+		if (!items.vaults.length) void items.load().catch(() => {});
+	});
 	const session = useSessionStore();
 
 	const users = ref<adminApi.AdminUser[]>([]);

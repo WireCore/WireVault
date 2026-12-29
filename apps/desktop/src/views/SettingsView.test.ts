@@ -60,14 +60,16 @@ async function mountView() {
 }
 
 test('the settings are a list of sections, one after another (later tasks add theirs)', async () => {
-	expect(sections.length).toBe(8);
+	expect(sections.length).toBe(10);
 	const page = await mountView();
 	expect(page.findAll('h2').map((h) => h.text())).toEqual([
 		'SSH-Agent',
 		'Server und Konto',
 		'Automatisch sperren',
 		'Programme auf diesem Rechner',
+		'KI-Zugriffe (MCP)',
 		'Browser-Extension',
+		'Farbschema',
 		'Schließen ins Tray',
 		'Updates',
 	]);
@@ -121,6 +123,8 @@ test('close to tray: says when the app keeps running in the tray', async () => {
 function rust(...answers: Partial<UpdateStatus>[]) {
 	const calls: string[] = [];
 	mockIPC((cmd) => {
+		// The section of the AI programs reads its log.
+		if (cmd === 'mcp_log') return '';
 		calls.push(cmd);
 		if (cmd === 'update_install') throw new Error('install');
 		return {

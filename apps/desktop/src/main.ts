@@ -4,6 +4,7 @@ import { fetch } from '@tauri-apps/plugin-http';
 import { createWorkerClient } from '@wirevault/client/crypto/workerClient';
 import { startFolderConversion } from '@wirevault/client/lib/convertFolders';
 import CryptoWorker from './crypto.worker.ts?worker';
+import { colorMode, setColorMode } from '@web/lib/colorMode';
 import ImportWorker from '@web/crypto/import.worker.ts?worker';
 import { startAgent } from './agent/agentStore';
 import { startBiometric } from './biometric/biometric';
@@ -20,6 +21,7 @@ import { restore, withAgent } from './session';
 import { checkForUpdates } from './updates';
 import './style.css';
 
+setColorMode(colorMode());
 registerLocale('de', de);
 
 // Requests go through Rust (HTTP plugin), so the server needs no CORS; its

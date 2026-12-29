@@ -79,6 +79,30 @@
 			},
 			"hint": "The WireVault CLI and WireTerm read items through the app. Every request asks you first."
 		},
+		"mcp": {
+			"title": "AI access (MCP)",
+			"hint": "Which AI programs used WireVault on this computer.",
+			"none": "No access yet. With the WireVault CLI an AI program can find and use entries without seeing passwords. Put this into its MCP settings:",
+			"error": "The log of the CLI could not be read.",
+			"programs": "Programs",
+			"program": "Program",
+			"all": "All programs",
+			"used": "{count} access, last {at} | {count} accesses, last {at}",
+			"calls": "Latest access",
+			"failed": "failed",
+			"note": "From the log of the WireVault CLI, without passwords and search terms. Each program states its name itself.",
+			"tools": {
+				"list_vaults": "Listed vaults",
+				"search_items": "Searched entries",
+				"get_item_metadata": "Looked at an entry, without values",
+				"run_with_secrets": "Ran a command",
+				"inject_file": "Filled a file",
+				"generate_password": "Generated a password",
+				"create_item": "Created an entry",
+				"check_breach": "Checked for leaks",
+				"reveal_secret": "Read a value in plain text"
+			}
+		},
 		"extension": {
 			"title": "Browser extension",
 			"text": "While the app is unlocked, the WireVault extension in your browser unlocks through it, without the master password. Pair the extension with the app once: start pairing in the extension, both show the same six-digit code, and you confirm it here. When you lock the app, an extension unlocked this way locks too.",

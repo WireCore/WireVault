@@ -14,7 +14,9 @@
 
 	// The templates (custom item types) of the user or of an org; only those
 	// who may write the data vault change them, the others read them.
-	const props = defineProps<{ scope: DataScope }>();
+	// `create`: starts with the editor of a new one.
+	const props = defineProps<{ scope: DataScope; create?: boolean }>();
+	const emit = defineEmits<{ closed: [] }>();
 	const { t } = useI18n();
 	const errorText = useErrorText();
 	const data = useDataStore();
@@ -22,10 +24,15 @@
 	const list = computed(() => data.templates(props.scope));
 	const editable = computed(() => data.canEdit(props.scope));
 	// The template in the editor: `null` for a new one.
-	const editing = ref<
-		{ id: string; def: TemplateDefJs } | null | undefined
-	>();
+	const editing = ref<{ id: string; def: TemplateDefJs } | null | undefined>(
+		props.create && editable.value ? null : undefined
+	);
 	const error = ref('');
+
+	function close() {
+		editing.value = undefined;
+		if (props.create) emit('closed');
+	}
 
 	async function remove(id: string, name: string) {
 		const sure = await confirm({
@@ -54,8 +61,8 @@
 			v-if="editing !== undefined"
 			:scope="scope"
 			:template="editing"
-			@saved="editing = undefined"
-			@cancel="editing = undefined"
+			@saved="close"
+			@cancel="close"
 		/>
 		<template v-else>
 			<p v-if="!editable" data-testid="templates-readonly">

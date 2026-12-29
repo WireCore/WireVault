@@ -1,6 +1,7 @@
 <script setup lang="ts">
 	import { computed, onMounted, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { useItemsStore } from '@wirevault/client/stores/items';
 	import { useRoute, useRouter } from 'vue-router';
 	import {
 		Alert,
@@ -14,6 +15,7 @@
 	import PasskeySettings from '../components/auth/PasskeySettings.vue';
 	import ReauthPrompt from '../components/auth/ReauthPrompt.vue';
 	import LockedVaults from '../components/vault/LockedVaults.vue';
+	import ColorModeCard from '../components/settings/ColorModeCard.vue';
 	import ConnectMobile from '../components/settings/ConnectMobile.vue';
 	import SecurityMails from '../components/settings/SecurityMails.vue';
 	import SessionList from '../components/settings/SessionList.vue';
@@ -24,6 +26,7 @@
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import { errorCode } from '@wirevault/client/lib/errors';
 	import { useEmergencyStore } from '@wirevault/client/stores/emergency';
+	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 	import { useRecoveryStore } from '@wirevault/client/stores/recovery';
 	import { useSessionStore } from '@wirevault/client/stores/session';
 	import {
@@ -33,11 +36,17 @@
 	} from '@wirevault/client/stores/vault';
 
 	const { t, locale } = useI18n();
+	const items = useItemsStore();
+	// Opened first (a reload): the sidebar needs the vaults.
+	onMounted(() => {
+		if (!items.vaults.length) void items.load().catch(() => {});
+	});
 	const errorText = useErrorText();
 	const router = useRouter();
 	const route = useRoute();
 	const session = useSessionStore();
 	const vault = useVaultStore();
+	const orgs = useOrgsStore();
 	const recovery = useRecoveryStore();
 
 	const password = ref('');
@@ -297,20 +306,50 @@
 			:title="t('types.title')"
 			:hint="t('types.hint')"
 		>
-			<TemplateList :scope="{ kind: 'user' }" />
+			<TemplateList
+				:scope="{ kind: 'user' }"
+				:create="route.query.new === '1'"
+				@closed="router.replace({ query: { tab } })"
+			/>
+			<template v-if="orgs.orgs.length">
+				<h3 class="m-0 mt-3 font-semibold">
+					{{ t('types.ofOrgs') }}
+				</h3>
+				<ul class="m-0 flex list-none flex-col gap-1 p-0">
+					<li v-for="o in orgs.orgs" :key="o.id">
+						<RouterLink
+							:to="{
+								name: 'org',
+								params: { orgId: o.id },
+								query: { tab: 'types' },
+							}"
+							:data-testid="`org-types-${o.id}`"
+							class="text-primary underline"
+							>{{ t('types.ofOrg', { org: o.name }) }}</RouterLink
+						>
+					</li>
+				</ul>
+			</template>
 		</SettingsCard>
 
-		<SettingsCard v-else :title="t('settings.languageTitle')">
-			<SegmentedControl
-				:model-value="locale"
-				required
-				:label="t('settings.languageTitle')"
-				class="self-start"
-				@update:model-value="setLanguage($event as 'en' | 'de')"
-			>
-				<SegmentedControlItem value="de">Deutsch</SegmentedControlItem>
-				<SegmentedControlItem value="en">English</SegmentedControlItem>
-			</SegmentedControl>
-		</SettingsCard>
+		<template v-else>
+			<ColorModeCard />
+			<SettingsCard :title="t('settings.languageTitle')">
+				<SegmentedControl
+					:model-value="locale"
+					required
+					:label="t('settings.languageTitle')"
+					class="self-start"
+					@update:model-value="setLanguage($event as 'en' | 'de')"
+				>
+					<SegmentedControlItem value="de"
+						>Deutsch</SegmentedControlItem
+					>
+					<SegmentedControlItem value="en"
+						>English</SegmentedControlItem
+					>
+				</SegmentedControl>
+			</SettingsCard>
+		</template>
 	</SettingsFrame>
 </template>

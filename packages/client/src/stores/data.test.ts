@@ -884,6 +884,12 @@ test('collections nest: the parent is saved, a circle is refused, unknown keys s
 	expect(sealed()).toEqual(record('X2', 'y'));
 	await data.saveCollection(user, 'a', 'A', 'x');
 	expect(sealed()).toEqual(record('A', 'x', { color: 'red' }));
+	await data.saveCollection(user, 'a', 'A', 'x', undefined, 'lucide:car');
+	expect(sealed()).toEqual(
+		record('A', 'x', { color: 'red', icon: 'lucide:car' })
+	);
+	await data.saveCollection(user, 'a', 'A', 'x', undefined, null);
+	expect(sealed()).toStrictEqual(record('A', 'x', { color: 'red' }));
 	// To the top level: no parent at all.
 	await data.saveCollection(user, 'c', 'C', null);
 	expect(sealed()).toStrictEqual(record('C'));

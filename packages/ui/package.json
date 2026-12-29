@@ -16,6 +16,7 @@
 	"author": "WireCore GmbH",
 	"license": "AGPL-3.0-only",
 	"dependencies": {
+		"@lucide/vue": "^1.59.0",
 		"@wirecore/wirelayer-vue": "^0.20.0",
 		"@wirevault/client": "*",
 		"@wirevault/core-wasm": "*",

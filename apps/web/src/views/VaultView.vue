@@ -47,6 +47,8 @@
 	} from '@wirecore/wirelayer-vue';
 	import AppFrame from '../components/layout/AppFrame.vue';
 	import { useNavStore, type NavAction } from '../components/layout/nav';
+	import { itemIcon } from '@wirevault/client/lib/imageData';
+	import OwnIcon from '@wirevault/ui/OwnIcon.vue';
 	import { pathOf, subtree } from '@wirevault/client/lib/tree';
 	import BulkBar from '../components/vault/BulkBar.vue';
 	import CollectionDialog from '../components/vault/CollectionDialog.vue';
@@ -184,6 +186,12 @@
 			? folderVault.value?.folders.find((x) => x.id === f.value)
 			: undefined;
 	});
+	// The picture or icon of the open vault, folder or collection.
+	const headIcon = computed(
+		() =>
+			chosen.value?.icon ??
+			itemIcon(folder.value ?? collection.value?.def ?? {})
+	);
 	// New items go to the chosen vault (or one of the chosen org) if it allows
 	// writing.
 	const target = computed(() => {
@@ -804,11 +812,10 @@
 					<div
 						class="flex min-h-[52px] items-center justify-between gap-2 ps-4 pe-2"
 					>
-						<img
-							v-if="chosen?.icon"
-							:src="chosen.icon"
-							alt=""
-							class="size-6 shrink-0 rounded-md object-cover"
+						<OwnIcon
+							v-if="headIcon"
+							:icon="headIcon"
+							class="size-6"
 						/>
 						<div class="min-w-0 flex-1">
 							<div class="flex items-baseline gap-2">
