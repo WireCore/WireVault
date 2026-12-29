@@ -1030,6 +1030,8 @@
 		"mobile": "WireVault mobile ({device})"
 	},
 	"types": {
+		"copyType": "Eigene Vorlage daraus erstellen",
+		"copyName": "{name} (angepasst)",
 		"editType": "Eintragsvorlage bearbeiten",
 		"title": "Eigene Typen",
 		"orgTitle": "Vorlagen",

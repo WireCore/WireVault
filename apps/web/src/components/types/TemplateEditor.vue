@@ -29,10 +29,12 @@
 
 	type Section = TemplateDefJs['sections'][number];
 
-	// A new template (`template` null) or a stored one to change.
+	// A new template (`template` null, empty or as `start`) or a stored one to
+	// change.
 	const props = defineProps<{
 		scope: DataScope;
 		template: { id: string; def: TemplateDefJs } | null;
+		start?: TemplateDefJs;
 	}>();
 	const emit = defineEmits<{ saved: [id: string]; cancel: [] }>();
 	const { t } = useI18n();
@@ -47,8 +49,8 @@
 	const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 	// Unknown keys of a later client stay in the copy and are saved again.
 	const draft = ref<TemplateDefJs>(
-		props.template
-			? copy(props.template.def)
+		props.template || props.start
+			? copy(props.template?.def ?? props.start!)
 			: {
 					kind: 'template',
 					name: '',

@@ -9,7 +9,8 @@ All notable changes to WireVault are documented here. The format follows
 ### Added
 
 - The menu of an entry leads to the editor of its own type or org template, for
-  those who may change it.
+  those who may change it; for a built-in type to a new template with its
+  fields.
 - The dialog for a new Send and the attachments of an entry name the largest
   file the server takes.
 - Every place that takes a file (import, key file, Send, icon, QR code of a

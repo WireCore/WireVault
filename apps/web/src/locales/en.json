@@ -1030,6 +1030,8 @@
 		"mobile": "WireVault mobile ({device})"
 	},
 	"types": {
+		"copyType": "Create a template from this type",
+		"copyName": "{name} (custom)",
 		"editType": "Edit entry template",
 		"title": "Custom types",
 		"orgTitle": "Templates",

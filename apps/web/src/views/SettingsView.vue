@@ -310,6 +310,7 @@
 				:scope="{ kind: 'user' }"
 				:create="route.query.new === '1'"
 				:edit="String(route.query.edit ?? '')"
+				:from="String(route.query.from ?? '')"
 				@closed="router.replace({ query: { tab } })"
 			/>
 			<template v-if="orgs.orgs.length">

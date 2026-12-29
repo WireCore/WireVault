@@ -60,7 +60,7 @@
 	import SharedOrigin from './SharedOrigin.vue';
 	import WifiQr from './WifiQr.vue';
 	import ItemFields from '@wirevault/ui/ItemFields.vue';
-	import { useTypeLabels } from '@wirevault/ui/itemTypes';
+	import { BUILTIN_TYPES, useTypeLabels } from '@wirevault/ui/itemTypes';
 	import { NO_META, canEditItem } from './model';
 
 	const props = defineProps<{ entry: DecryptedItem }>();
@@ -151,24 +151,33 @@
 		if (sure) await run(() => items.purge(props.entry.id));
 	};
 
-	// Where the entry's type is edited: the settings or its org's page. None
-	// for a built-in type, one the user may not change, and an own one on the
-	// desktop (no editor there).
+	// Where the entry's type is edited, or a built-in one is copied: the
+	// settings or its org's page. None for those who may not change it there,
+	// and for an own one on the desktop (no editor there).
 	const data = useDataStore();
 	const router = useRouter();
 	const desktop = useAppHost().kind === 'desktop';
 	const typePage = computed(() => {
 		const { item, vaultId } = props.entry;
-		if (!data.templateFor(item.type, vaultId)) return null;
+		const builtin = BUILTIN_TYPES.includes(item.type);
+		if (shared.value || !(builtin || data.templateFor(item.type, vaultId)))
+			return null;
 		const id = item.type.slice(2);
-		const query = { tab: 'types', edit: id };
-		if (data.templates({ kind: 'user' }).some((e) => e.id === id))
-			return !desktop && data.canEdit({ kind: 'user' })
-				? { name: 'settings', query }
-				: null;
 		const orgId = vault.value?.orgId;
+		const own = builtin
+			? !orgId
+			: data.templates({ kind: 'user' }).some((e) => e.id === id);
+		const label = t(builtin ? 'types.copyType' : 'types.editType');
+		const query = {
+			tab: 'types',
+			...(builtin ? { from: item.type } : { edit: id }),
+		};
+		if (own)
+			return !desktop && data.canEdit({ kind: 'user' })
+				? { label, to: { name: 'settings', query } }
+				: null;
 		return orgId && data.canEdit({ kind: 'org', orgId })
-			? { name: 'org', params: { orgId }, query }
+			? { label, to: { name: 'org', params: { orgId }, query } }
 			: null;
 	});
 
@@ -197,7 +206,7 @@
 				]
 			: []),
 		...(typePage.value
-			? [{ value: 'type', label: t('types.editType'), icon: Shapes }]
+			? [{ value: 'type', label: typePage.value.label, icon: Shapes }]
 			: []),
 		...(writable.value && !shared.value
 			? [
@@ -214,7 +223,7 @@
 		if (value === 'share') shareOpen.value = true;
 		else if (value === 'history') historyOpen.value = true;
 		else if (value === 'collections') collectionsOpen.value = true;
-		else if (value === 'type') void router.push(typePage.value!);
+		else if (value === 'type') void router.push(typePage.value!.to);
 		else if (value === 'trash') void run(() => items.trash(props.entry.id));
 	}
 

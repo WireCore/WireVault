@@ -30,6 +30,7 @@ const ITEM = 'Router-Item-Marker';
 const HOST = 'router-host-marker.example';
 const PERSONAL = 'Personal-Type-Marker';
 const PERSONAL_ITEM = 'Personal-Item-Marker';
+const COPIED = 'Copied-Item-Marker';
 const SERIAL = 'serial-value-marker';
 
 test.describe.configure({ mode: 'serial' });
@@ -217,6 +218,33 @@ test('a personal type works in the private vault', async () => {
 		a.getByTestId('type-chooser').getByRole('button', { name: PERSONAL })
 	).toHaveCount(0);
 	await a.keyboard.press('Escape');
+});
+
+test('a built-in type is copied to an own one, and an item keeps its values with it', async () => {
+	await begin(b);
+	await newItemOfType(b, 'Server', COPIED);
+	await b.getByLabel('Host', { exact: true }).fill(HOST);
+	await save(b);
+	await b.getByTestId('item-more').click();
+	await b
+		.getByRole('menuitem', { name: 'Create a template from this type' })
+		.click();
+	await expect(editor(b).getByTestId('template-name')).toHaveValue(
+		'Server (custom)'
+	);
+	await editor(b).getByTestId('template-save').click();
+	await expect(templateRow(b, 'Server (custom)')).toBeVisible();
+
+	// The item is still a server until its type is changed.
+	await begin(b);
+	await row(b, COPIED).click();
+	await b.getByTestId('edit').click();
+	await b
+		.getByTestId('change-type')
+		.selectOption({ label: 'Server (custom)' });
+	await save(b);
+	await expect(b.getByTestId('item-detail')).toContainText('Server (custom)');
+	await expect(b.getByTestId('item-detail')).toContainText(HOST);
 });
 
 test('zero knowledge: no type name or value reaches the database', async () => {

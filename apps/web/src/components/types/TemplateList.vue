@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, ref } from 'vue';
+	import { computed, onMounted, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Plus } from '@lucide/vue';
 	import { Alert, Button, confirm } from '@wirecore/wirelayer-vue';
@@ -9,16 +9,20 @@
 		type DataScope,
 	} from '@wirevault/client/stores/data';
 	import { useErrorText } from '@wirevault/ui/errorText';
+	import { BUILTIN_TYPES } from '@wirevault/ui/itemTypes';
+	import { useFromBuiltin } from './fromBuiltin';
 	import { iconOf } from './templateIcons';
 	import TemplateEditor from './TemplateEditor.vue';
 
 	// The templates (custom item types) of the user or of an org; only those
 	// who may write the data vault change them, the others read them.
-	// `create`: starts with the editor of a new one, `edit`: of that one.
+	// `create`: starts with the editor of a new one, `edit`: of that one,
+	// `from`: of a new one with the fields of that built-in type.
 	const props = defineProps<{
 		scope: DataScope;
 		create?: boolean;
 		edit?: string;
+		from?: string;
 	}>();
 	const emit = defineEmits<{ closed: [] }>();
 	const { t } = useI18n();
@@ -36,10 +40,23 @@
 				: list.value.find((e) => e.id === props.edit)
 	);
 	const error = ref('');
+	const start = ref<TemplateDefJs>();
+	const fromBuiltin = useFromBuiltin();
+	onMounted(async () => {
+		if (!editable.value || !BUILTIN_TYPES.includes(props.from ?? ''))
+			return;
+		try {
+			start.value = await fromBuiltin(props.from!);
+			editing.value = null;
+		} catch (e) {
+			error.value = errorText(e);
+		}
+	});
 
 	function close() {
 		editing.value = undefined;
-		if (props.create || props.edit) emit('closed');
+		start.value = undefined;
+		if (props.create || props.edit || props.from) emit('closed');
 	}
 
 	async function remove(id: string, name: string) {
@@ -69,6 +86,7 @@
 			v-if="editing !== undefined"
 			:scope="scope"
 			:template="editing"
+			:start="start"
 			@saved="close"
 			@cancel="close"
 		/>

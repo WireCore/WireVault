@@ -246,6 +246,7 @@
 								:scope="{ kind: 'org', orgId: org.id }"
 								:create="route.query.new === '1'"
 								:edit="String(route.query.edit ?? '')"
+								:from="String(route.query.from ?? '')"
 								@closed="router.replace({ query: { tab } })"
 							/>
 						</SettingsCard>

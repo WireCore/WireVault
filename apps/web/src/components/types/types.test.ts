@@ -5,7 +5,10 @@ import { createI18n } from 'vue-i18n';
 import type { TemplateDefJs } from '@wirevault/core-wasm';
 import { de, en } from '../../locales';
 
-const crypto = vi.hoisted(() => ({ dataRecordToJson: vi.fn() }));
+const crypto = vi.hoisted(() => ({
+	dataRecordToJson: vi.fn(),
+	newItem: vi.fn(),
+}));
 const ui = vi.hoisted(() => ({ confirm: vi.fn() }));
 vi.mock('@wirecore/wirelayer-vue', async (original) => ({
 	...(await original<object>()),
@@ -153,6 +156,60 @@ test('`edit` opens the editor of that template, only for those who may change it
 		(w.get('[data-testid="template-name"]').element as HTMLInputElement)
 			.value
 	).toBe('Router');
+});
+
+test('`from` opens a new template with the fields of a built-in type', async () => {
+	orgs.orgs = [{ id: 'o1', role: 'admin' }];
+	crypto.newItem.mockResolvedValue({
+		sections: [
+			{
+				id: 'main',
+				label: null,
+				fields: [
+					{ id: 'host', type: 'text', role: null, value: null },
+					{
+						id: 'password',
+						type: 'concealed',
+						role: 'password',
+						value: null,
+					},
+				],
+			},
+		],
+	});
+	items.putRecord.mockResolvedValue({ id: 'new' });
+	const w = mount(TemplateList, {
+		props: { scope: org, from: 'server' },
+		global: { plugins: plugins() },
+	});
+	await flushPromises();
+	expect(crypto.newItem).toHaveBeenCalledWith('server');
+	await w.get('[data-testid="template-save"]').trigger('click');
+	await flushPromises();
+	expect(crypto.dataRecordToJson).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			name: 'Server (custom)',
+			icon: 'server',
+			sections: [
+				expect.objectContaining({
+					id: 'main',
+					fields: [
+						expect.objectContaining({
+							id: 'host',
+							label: en.templates.server.fields.host,
+						}),
+						expect.objectContaining({
+							id: 'password',
+							role: 'password',
+						}),
+					],
+				}),
+			],
+		})
+	);
+	// Saved as a new one, and the page forgets the question.
+	expect(items.putRecord).toHaveBeenCalledOnce();
+	expect(w.emitted('closed')).toHaveLength(1);
 });
 
 test('editor rejects an invalid template with the field error', async () => {

@@ -415,6 +415,7 @@ test('the menu of an item leads to its type, for those who may change it', async
 	const own = put(custom('t:own', []));
 	const shared = put(custom('t:org1', []), 'v2');
 	const builtin = put(custom('login', []));
+	const builtinShared = put(custom('login', []), 'v2');
 	await mountVault();
 	const org = useOrgsStore().orgs.find((o) => o.id === 'o1')!;
 	const entry = async (id: string) => {
@@ -422,15 +423,32 @@ test('the menu of an item leads to its type, for those who may change it', async
 		await flushPromises();
 		await click('[data-testid=item-more]');
 		const found = qa('[role=menuitem]').find((e) =>
-			e.textContent.includes(en.types.editType)
+			[en.types.editType, en.types.copyType].includes(
+				e.textContent.trim()
+			)
 		);
 		if (!found) await click('[data-testid=item-more]');
 		return found;
 	};
-	expect(await entry(builtin)).toBeUndefined();
 	org.role = 'member';
 	expect(await entry(shared)).toBeUndefined();
+	expect(await entry(builtinShared)).toBeUndefined();
 	org.role = 'admin';
+	// A built-in type is copied to where the vault belongs.
+	for (const [id, name] of [
+		[builtin, 'settings'],
+		[builtinShared, 'org'],
+	]) {
+		const copy = (await entry(id))!;
+		expect(copy.textContent.trim()).toBe(en.types.copyType);
+		copy.click();
+		await vi.waitFor(() =>
+			expect(testRouter.currentRoute.value).toMatchObject({
+				name,
+				query: { tab: 'types', from: 'login' },
+			})
+		);
+	}
 	(await entry(shared))!.click();
 	await vi.waitFor(() =>
 		expect(testRouter.currentRoute.value).toMatchObject({
