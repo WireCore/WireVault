@@ -1026,6 +1026,7 @@
 		"mobile": "WireVault mobile ({device})"
 	},
 	"types": {
+		"editType": "Edit entry template",
 		"title": "Custom types",
 		"orgTitle": "Templates",
 		"ofOrgs": "Templates of your organisations",
@@ -1172,6 +1173,7 @@
 		"tooLarge": "The file is too large. This server takes attachments up to {max}."
 	},
 	"send": {
+		"fileMax": "at most {max}",
 		"nav": "Send",
 		"title": "Send and requests",
 		"subtitle": "Share a text or a file through an encrypted link, or ask someone without an account to send you something.",

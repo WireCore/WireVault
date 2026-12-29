@@ -8,6 +8,9 @@ All notable changes to WireVault are documented here. The format follows
 
 ### Added
 
+- The menu of an entry leads to the editor of its own type or org template, for
+  those who may change it.
+- The dialog for a new Send names the largest file the server takes.
 - A page with a generator for passwords, passphrases and user names (a random
   word, a plus-addressed or a catch-all email address) in the web and the
   desktop app. The last 20 values stay in memory until the vault locks.

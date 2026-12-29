@@ -245,6 +245,7 @@
 							<TemplateList
 								:scope="{ kind: 'org', orgId: org.id }"
 								:create="route.query.new === '1'"
+								:edit="String(route.query.edit ?? '')"
 								@closed="router.replace({ query: { tab } })"
 							/>
 						</SettingsCard>

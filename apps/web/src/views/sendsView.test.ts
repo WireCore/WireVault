@@ -1,7 +1,9 @@
-import { expect, test, vi } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
+import { createPinia, setActivePinia } from 'pinia';
 import { createI18n } from 'vue-i18n';
 import { createMemoryHistory, createRouter } from 'vue-router';
+import { useSessionStore } from '@wirevault/client/stores/session';
 import { en } from '../locales';
 
 const confirm = vi.hoisted(() => vi.fn(async () => true));
@@ -38,7 +40,10 @@ vi.mock('@wirevault/client/stores/items', () => ({
 	}),
 }));
 
+import SendDialog from '../components/send/SendDialog.vue';
 import SendsView from './SendsView.vue';
+
+beforeEach(() => setActivePinia(createPinia()));
 
 test('intake reports what failed with its reason, keeps going, and offers to discard it', async () => {
 	sends.requests = [REQUEST];
@@ -131,4 +136,29 @@ test('without Sends and requests both start cards show; with data the rows say k
 		'Delete File'
 	);
 	sends.sends = [];
+});
+
+test('the file choice of a new Send names the limit of the server', async () => {
+	useSessionStore().instance = {
+		registration: 'closed',
+		mail: false,
+		sendMaxFileBytes: 25 * 1024 * 1024,
+	};
+	const w = mount(SendDialog, {
+		props: { open: true },
+		attachTo: document.body,
+		global: {
+			plugins: [
+				createI18n({ legacy: false, locale: 'en', messages: { en } }),
+			],
+		},
+	});
+	await flushPromises();
+	expect(document.body.textContent).not.toContain('at most 25');
+	[...document.querySelectorAll<HTMLElement>('[data-testid=send-mode] *')]
+		.findLast((e) => e.textContent?.trim() === en.send.kindFile)!
+		.click();
+	await flushPromises();
+	expect(document.body.textContent).toContain('at most 25 MB');
+	w.unmount();
 });

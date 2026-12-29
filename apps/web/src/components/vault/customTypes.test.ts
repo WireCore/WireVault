@@ -411,6 +411,43 @@ test('the type chooser offers no own-type editor on the desktop', async () => {
 	expect(q('[data-testid=chooser-create]')).toBeNull();
 });
 
+test('the menu of an item leads to its type, for those who may change it', async () => {
+	const own = put(custom('t:own', []));
+	const shared = put(custom('t:org1', []), 'v2');
+	const builtin = put(custom('login', []));
+	await mountVault();
+	const org = useOrgsStore().orgs.find((o) => o.id === 'o1')!;
+	const entry = async (id: string) => {
+		await testRouter.push(`/items/${id}`);
+		await flushPromises();
+		await click('[data-testid=item-more]');
+		const found = qa('[role=menuitem]').find((e) =>
+			e.textContent.includes(en.types.editType)
+		);
+		if (!found) await click('[data-testid=item-more]');
+		return found;
+	};
+	expect(await entry(builtin)).toBeUndefined();
+	org.role = 'member';
+	expect(await entry(shared)).toBeUndefined();
+	org.role = 'admin';
+	(await entry(shared))!.click();
+	await vi.waitFor(() =>
+		expect(testRouter.currentRoute.value).toMatchObject({
+			name: 'org',
+			params: { orgId: 'o1' },
+			query: { tab: 'types', edit: 'org1' },
+		})
+	);
+	(await entry(own))!.click();
+	await vi.waitFor(() =>
+		expect(testRouter.currentRoute.value).toMatchObject({
+			name: 'settings',
+			query: { tab: 'types', edit: 'own' },
+		})
+	);
+});
+
 test('item of an unreadable template shows its own labels', async () => {
 	// Deleted template, and a template of another org than the vault's.
 	const gone = put(custom('t:gone', [field('serial', 'Serial', 'X1')]));

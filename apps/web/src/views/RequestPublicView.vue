@@ -162,12 +162,16 @@
 				data-testid="request-mode"
 				class="w-full"
 			>
-				<SegmentedControlItem value="text" class="flex-1">{{
-					t('modeText')
-				}}</SegmentedControlItem>
-				<SegmentedControlItem value="file" class="flex-1">{{
-					t('modeFile')
-				}}</SegmentedControlItem>
+				<SegmentedControlItem
+					value="text"
+					class="flex-1 justify-center"
+					>{{ t('modeText') }}</SegmentedControlItem
+				>
+				<SegmentedControlItem
+					value="file"
+					class="flex-1 justify-center"
+					>{{ t('modeFile') }}</SegmentedControlItem
+				>
 			</SegmentedControl>
 			<label v-if="mode === 'text'" class="flex flex-col gap-1.5">
 				<span class="text-[13px] font-medium">{{ t('text') }}</span>

@@ -201,6 +201,14 @@ test('a personal type works in the private vault', async () => {
 	await expect(b.getByTestId('item-detail')).toContainText(PERSONAL);
 	await expect(b.getByTestId('item-detail')).toContainText(SERIAL);
 
+	// Its menu leads to the editor of its type.
+	await b.getByTestId('item-more').click();
+	await b.getByRole('menuitem', { name: 'Edit entry template' }).click();
+	await expect(b).toHaveURL(/\/settings\?tab=types/);
+	await expect(editor(b).getByTestId('template-name')).toHaveValue(PERSONAL);
+	await editor(b).getByRole('button', { name: 'Cancel' }).click();
+	await expect(templateRow(b, PERSONAL)).toBeVisible();
+
 	// A does not see B's personal type.
 	await begin(a);
 	await a.getByTestId('new-item').click();

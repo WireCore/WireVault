@@ -1026,6 +1026,7 @@
 		"mobile": "WireVault mobile ({device})"
 	},
 	"types": {
+		"editType": "Eintragsvorlage bearbeiten",
 		"title": "Eigene Typen",
 		"orgTitle": "Vorlagen",
 		"ofOrgs": "Vorlagen deiner Organisationen",
@@ -1172,6 +1173,7 @@
 		"tooLarge": "Die Datei ist zu groß. Dieser Server nimmt Anhänge bis {max} an."
 	},
 	"send": {
+		"fileMax": "höchstens {max}",
 		"nav": "Send",
 		"title": "Send und Anfragen",
 		"subtitle": "Teile einen Text oder eine Datei über einen verschlüsselten Link, oder bitte jemanden ohne Konto, dir etwas zu schicken.",

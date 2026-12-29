@@ -14,8 +14,12 @@
 
 	// The templates (custom item types) of the user or of an org; only those
 	// who may write the data vault change them, the others read them.
-	// `create`: starts with the editor of a new one.
-	const props = defineProps<{ scope: DataScope; create?: boolean }>();
+	// `create`: starts with the editor of a new one, `edit`: of that one.
+	const props = defineProps<{
+		scope: DataScope;
+		create?: boolean;
+		edit?: string;
+	}>();
 	const emit = defineEmits<{ closed: [] }>();
 	const { t } = useI18n();
 	const errorText = useErrorText();
@@ -25,13 +29,17 @@
 	const editable = computed(() => data.canEdit(props.scope));
 	// The template in the editor: `null` for a new one.
 	const editing = ref<{ id: string; def: TemplateDefJs } | null | undefined>(
-		props.create && editable.value ? null : undefined
+		!editable.value
+			? undefined
+			: props.create
+				? null
+				: list.value.find((e) => e.id === props.edit)
 	);
 	const error = ref('');
 
 	function close() {
 		editing.value = undefined;
-		if (props.create) emit('closed');
+		if (props.create || props.edit) emit('closed');
 	}
 
 	async function remove(id: string, name: string) {

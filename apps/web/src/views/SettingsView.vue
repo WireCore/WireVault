@@ -309,6 +309,7 @@
 			<TemplateList
 				:scope="{ kind: 'user' }"
 				:create="route.query.new === '1'"
+				:edit="String(route.query.edit ?? '')"
 				@closed="router.replace({ query: { tab } })"
 			/>
 			<template v-if="orgs.orgs.length">

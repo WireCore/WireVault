@@ -137,6 +137,24 @@ test('members see org templates read-only', async () => {
 	).toBe('Router');
 });
 
+test('`edit` opens the editor of that template, only for those who may change it', async () => {
+	const open = async () => {
+		const w = mount(TemplateList, {
+			props: { scope: org, edit: 't1' },
+			global: { plugins: plugins() },
+		});
+		await flushPromises();
+		return w;
+	};
+	expect(has(await open(), 'template-editor')).toBe(false);
+	orgs.orgs = [{ id: 'o1', role: 'admin' }];
+	const w = await open();
+	expect(
+		(w.get('[data-testid="template-name"]').element as HTMLInputElement)
+			.value
+	).toBe('Router');
+});
+
 test('editor rejects an invalid template with the field error', async () => {
 	orgs.orgs = [{ id: 'o1', role: 'owner' }];
 	// The core refuses a field without a label, wherever it sits.

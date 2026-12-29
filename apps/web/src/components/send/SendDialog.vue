@@ -16,6 +16,7 @@
 		Textarea,
 	} from '@wirecore/wirelayer-vue';
 	import { MAX_DAYS, MAX_TITLE_CHARS } from '@wirevault/client/lib/sendApi';
+	import { useSessionStore } from '@wirevault/client/stores/session';
 	import { useSendsStore } from '@wirevault/client/stores/sends';
 	import { formatBytes } from '@wirevault/ui/attachments';
 	import { useErrorText } from '@wirevault/ui/errorText';
@@ -41,9 +42,17 @@
 	const hideSender = ref(false);
 	const error = ref('');
 	const share = ref<number | null>(null);
-	const fileHint = computed(() =>
-		file.value ? formatBytes(file.value.size, locale.value) : ''
-	);
+	// The size of the chosen file and what this server takes, if it says.
+	const session = useSessionStore();
+	const fileHint = computed(() => {
+		const max = session.instance?.sendMaxFileBytes;
+		return [
+			file.value && formatBytes(file.value.size, locale.value),
+			max && t('send.fileMax', { max: formatBytes(max, locale.value) }),
+		]
+			.filter(Boolean)
+			.join(', ');
+	});
 
 	watch(open, (now) => {
 		if (!now) return;
@@ -143,12 +152,16 @@
 					data-testid="send-mode"
 					class="w-full"
 				>
-					<SegmentedControlItem value="text" class="flex-1">{{
-						t('send.kindText')
-					}}</SegmentedControlItem>
-					<SegmentedControlItem value="file" class="flex-1">{{
-						t('send.kindFile')
-					}}</SegmentedControlItem>
+					<SegmentedControlItem
+						value="text"
+						class="flex-1 justify-center"
+						>{{ t('send.kindText') }}</SegmentedControlItem
+					>
+					<SegmentedControlItem
+						value="file"
+						class="flex-1 justify-center"
+						>{{ t('send.kindFile') }}</SegmentedControlItem
+					>
 				</SegmentedControl>
 				<label class="flex flex-col gap-1.5">
 					<span class="text-[13px] font-medium">{{

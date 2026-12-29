@@ -1,6 +1,7 @@
 <script setup lang="ts">
 	import { computed, ref, watch } from 'vue';
 	import { useI18n } from 'vue-i18n';
+	import { useRouter } from 'vue-router';
 	import {
 		Building2,
 		ChevronRight,
@@ -10,6 +11,7 @@
 		Library,
 		Lock,
 		Pencil,
+		Shapes,
 		Star,
 		Trash2,
 		Undo2,
@@ -35,6 +37,7 @@
 	import { itemIcon } from '@wirevault/client/lib/imageData';
 	import { listTeamMembers } from '@wirevault/client/lib/teamApi';
 	import { listItemGrants } from '@wirevault/client/lib/vaultApi';
+	import { useDataStore } from '@wirevault/client/stores/data';
 	import { useHealthStore } from '@wirevault/client/stores/health';
 	import {
 		useItemsStore,
@@ -43,6 +46,7 @@
 	import { useOrgsStore } from '@wirevault/client/stores/orgs';
 	import { useSessionStore } from '@wirevault/client/stores/session';
 	import { useVaultStore } from '@wirevault/client/stores/vault';
+	import { useAppHost } from '../../host';
 	import { useNavStore } from '../layout/nav';
 	import AttachmentList from './AttachmentList.vue';
 	import CollectionAssign from './CollectionAssign.vue';
@@ -147,6 +151,27 @@
 		if (sure) await run(() => items.purge(props.entry.id));
 	};
 
+	// Where the entry's type is edited: the settings or its org's page. None
+	// for a built-in type, one the user may not change, and an own one on the
+	// desktop (no editor there).
+	const data = useDataStore();
+	const router = useRouter();
+	const desktop = useAppHost().kind === 'desktop';
+	const typePage = computed(() => {
+		const { item, vaultId } = props.entry;
+		if (!data.templateFor(item.type, vaultId)) return null;
+		const id = item.type.slice(2);
+		const query = { tab: 'types', edit: id };
+		if (data.templates({ kind: 'user' }).some((e) => e.id === id))
+			return !desktop && data.canEdit({ kind: 'user' })
+				? { name: 'settings', query }
+				: null;
+		const orgId = vault.value?.orgId;
+		return orgId && data.canEdit({ kind: 'org', orgId })
+			? { name: 'org', params: { orgId }, query }
+			: null;
+	});
+
 	const collectionGroups = useCollectionGroups(() => props.entry);
 	const menu = computed<MenuEntry[]>(() => [
 		...(canShare.value
@@ -171,6 +196,9 @@
 					},
 				]
 			: []),
+		...(typePage.value
+			? [{ value: 'type', label: t('types.editType'), icon: Shapes }]
+			: []),
 		...(writable.value && !shared.value
 			? [
 					{
@@ -186,6 +214,7 @@
 		if (value === 'share') shareOpen.value = true;
 		else if (value === 'history') historyOpen.value = true;
 		else if (value === 'collections') collectionsOpen.value = true;
+		else if (value === 'type') void router.push(typePage.value!);
 		else if (value === 'trash') void run(() => items.trash(props.entry.id));
 	}
 
