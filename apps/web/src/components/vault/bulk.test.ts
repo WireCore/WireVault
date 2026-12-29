@@ -252,7 +252,11 @@ test('bulk actions go item by item, skip what they do not fit and report failure
 	await choose('[data-testid=bulk-target]', 'v2');
 	expect(move).not.toHaveBeenCalled();
 	await click('[data-testid=bulk-confirm]');
-	expect(q('[data-testid=bulk-target]')).toBeNull();
+	// The dialog leaves the page a moment after the click.
+	await vi.waitFor(() => {
+		expect(q('[data-testid=bulk-target]')).toBeNull();
+		expect(q('[data-testid=bulk-result]')).not.toBeNull();
+	});
 	expect(move.mock.calls).toEqual([
 		['a', 'v2'],
 		['b', 'v2'],
