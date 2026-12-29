@@ -6,6 +6,8 @@ All notable changes to WireVault are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0-rc.4] - 2026-12-29
+
 ### Added
 
 - The menu of an entry leads to the editor of its own type or org template, for
