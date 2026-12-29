@@ -182,6 +182,7 @@
 				v-model="file"
 				testid="request-file"
 				:prompt="t('pickFile')"
+				:drop="t('dropFile')"
 				:other="t('otherFile')"
 				:hint="fileHint"
 			/>

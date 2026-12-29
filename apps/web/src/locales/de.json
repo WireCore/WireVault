@@ -389,6 +389,8 @@
 		"body": "Deine Daten sind sicher, es fehlt nur die Verbindung. Die Desktop-App öffnet deinen Tresor auch ohne Server."
 	},
 	"editor": {
+		"totpDrop": "Du kannst auch ein Bild des QR-Codes hierher ziehen.",
+		"iconDrop": "oder ein Bild hierher ziehen",
 		"icon": "Icon",
 		"iconChoose": "Icon auswählen",
 		"iconRemove": "Icon entfernen",
@@ -576,6 +578,8 @@
 		"continue": "Weiter"
 	},
 	"transfer": {
+		"chooseKeyFile": "Schlüsseldatei wählen",
+		"dropFile": "Datei hierher ziehen",
 		"nav": "Export und Import",
 		"title": "Export und Import",
 		"loadFailed": "Der Tresor konnte nicht geladen werden.",
@@ -1155,6 +1159,7 @@
 		"giveUp": "In der Web-App aufgeben"
 	},
 	"attachments": {
+		"max": "Höchstens {max} pro Datei",
 		"title": "Anhänge",
 		"none": "Keine Anhänge.",
 		"add": "Datei hinzufügen",
@@ -1173,6 +1178,7 @@
 		"tooLarge": "Die Datei ist zu groß. Dieser Server nimmt Anhänge bis {max} an."
 	},
 	"send": {
+		"dropFile": "Datei hierher ziehen",
 		"fileMax": "höchstens {max}",
 		"nav": "Send",
 		"title": "Send und Anfragen",

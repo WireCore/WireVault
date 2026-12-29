@@ -16,6 +16,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import type { FieldJs } from '@wirevault/core-wasm';
 	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
+	import { useFileDrop } from '../../lib/fileDrop';
 	import { readQr } from '../../lib/qr';
 	import { isEditable } from './editorModel';
 	import GeneratorDialog from '@wirevault/ui/GeneratorDialog.vue';
@@ -203,6 +204,11 @@
 			? t(`editor.errors.${code}`)
 			: t('errors.generic');
 	};
+	const { dragging: qrDragging, on: qrDrop } = useFileDrop((file) =>
+		file.size > MAX_QR_BYTES
+			? qrRejected([{ errors: ['FILE_TOO_LARGE'] }])
+			: void chooseQr([file])
+	);
 </script>
 
 <template>
@@ -314,7 +320,12 @@
 		</template>
 
 		<template v-else-if="field.type === 'totp'">
-			<div class="flex gap-2">
+			<div
+				class="flex gap-2 rounded-lg outline-offset-2 outline-primary"
+				:class="{ 'outline-2 outline-dashed': qrDragging }"
+				data-testid="totp-drop"
+				v-on="qrDrop"
+			>
 				<Input
 					:model-value="text"
 					:data-testid="`value-${field.id}`"
@@ -340,6 +351,7 @@
 					@files-reject="qrRejected"
 				/>
 			</div>
+			<p class="text-xs text-muted">{{ t('editor.totpDrop') }}</p>
 			<p v-if="qrError" role="alert">{{ qrError }}</p>
 			<p v-if="totpInvalid" role="alert">
 				{{ t('editor.errors.TOTP_INVALID') }}

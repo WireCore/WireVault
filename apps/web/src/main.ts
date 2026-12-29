@@ -10,6 +10,7 @@ import { createClient } from '@wirevault/client';
 import { createWorkerClient } from '@wirevault/client/crypto/workerClient';
 import { startFolderConversion } from '@wirevault/client/lib/convertFolders';
 import { authClient } from './lib/authClient';
+import { refuseStrayFiles } from './lib/fileDrop';
 import { resume, startHandover } from './lib/handover';
 import { useSessionStore } from '@wirevault/client/stores/session';
 import { useVaultStore } from '@wirevault/client/stores/vault';
@@ -51,6 +52,7 @@ const pinia = createPinia();
 setActivePinia(pinia);
 const router = createAppRouter(undefined, resume);
 startHandover();
+refuseStrayFiles();
 startFolderConversion();
 
 // Any 401: forget the session and the keys, then sign in again.

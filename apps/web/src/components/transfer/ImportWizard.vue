@@ -12,6 +12,7 @@
 		Progress,
 		confirm,
 	} from '@wirecore/wirelayer-vue';
+	import FilePick from '../../send/FilePick.vue';
 	import type {
 		CsvMappingJs,
 		ImportDetectedJs,
@@ -72,8 +73,7 @@
 	const busy = ref(false);
 	const password = ref('');
 	const kind = ref<ImportDetectedJs['kind']>();
-	const keyFile = ref<File>();
-	const keyInput = ref<HTMLInputElement>();
+	const keyFile = ref<File | null>(null);
 	const headers = ref<string[]>([]);
 	const rows = ref<string[][]>([]);
 	const progress = ref<ImportProgress>({ phase: 'seal', done: 0, total: 0 });
@@ -97,7 +97,7 @@
 		outcome.value = null;
 		password.value = '';
 		kind.value = undefined;
-		keyFile.value = undefined;
+		keyFile.value = null;
 		headers.value = [];
 		rows.value = [];
 		error.value = '';
@@ -241,8 +241,7 @@
 		}
 		file = undefined;
 		password.value = '';
-		keyFile.value = undefined;
-		if (keyInput.value) keyInput.value.value = '';
+		keyFile.value = null;
 		step.value = 'preview';
 	}
 
@@ -332,10 +331,10 @@
 		<FileUpload
 			v-if="['file', 'password', 'mapping'].includes(step)"
 			ref="upload"
-			variant="button"
 			data-testid="import-file"
 			:max-file-size="MAX_ARCHIVE_FILE"
 			:show-file-list="false"
+			:dropzone-text="t('transfer.dropFile')"
 			:trigger-label="t('transfer.chooseFile')"
 			@files-change="open"
 			@files-reject="error = t('transfer.errors.IMPORT_TOO_LARGE')"
@@ -357,19 +356,18 @@
 					autocomplete="off"
 				/>
 			</Field>
-			<label v-if="kind === 'kdbx'" class="flex flex-col gap-1">
+			<div v-if="kind === 'kdbx'" class="flex flex-col gap-1">
 				<span class="text-sm font-medium">{{
 					t('transfer.keyFile')
 				}}</span>
-				<input
-					ref="keyInput"
-					type="file"
-					data-testid="import-keyfile"
-					@change="
-						keyFile = ($event.target as HTMLInputElement).files?.[0]
-					"
+				<FilePick
+					v-model="keyFile"
+					testid="import-keyfile"
+					:prompt="t('transfer.chooseKeyFile')"
+					:other="t('send.otherFile')"
+					:drop="t('transfer.dropFile')"
 				/>
-			</label>
+			</div>
 			<Button
 				type="submit"
 				:loading="busy"

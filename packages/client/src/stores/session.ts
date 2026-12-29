@@ -22,6 +22,8 @@ export type Instance = {
 	minMobileVersion?: string;
 	// The largest file a Send takes, in bytes.
 	sendMaxFileBytes?: number;
+	// The same for an attachment.
+	attachmentMaxFileBytes?: number;
 };
 /// The form that ends the WireCloud session (posted, see endSession).
 export type EndSession = { endpoint: string; params: Record<string, string> };

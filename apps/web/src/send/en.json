@@ -1,4 +1,5 @@
 {
+	"dropFile": "Drop a file here",
 	"title": "WireVault Send",
 	"loading": "Loading …",
 	"gone": "It may have expired, been used up or deleted, or the password is wrong.",

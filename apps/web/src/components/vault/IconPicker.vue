@@ -12,6 +12,7 @@
 	} from '@wirecore/wirelayer-vue';
 	import { ICON_NAMES, ICON_PREFIX } from '@wirevault/client/lib/imageData';
 	import { avatarIcon, lucideIcon } from '@wirevault/ui/icons';
+	import { useFileDrop } from '../../lib/fileDrop';
 	import { vaultIcon } from '../../lib/vaultIcon';
 
 	/// The icon of a vault, folder, collection or entry: one of the set or an
@@ -33,12 +34,14 @@
 		icon.value = value;
 		open.value = false;
 	}
-	async function pick(event: Event) {
+	function pick(event: Event) {
 		const input = event.target as HTMLInputElement;
 		const chosen = input.files?.[0];
 		// The same file can be chosen again.
 		input.value = '';
-		if (!chosen) return;
+		if (chosen) void upload(chosen);
+	}
+	async function upload(chosen: File) {
 		try {
 			choose(await vaultIcon(chosen, props.small));
 		} catch {
@@ -46,10 +49,11 @@
 			emit('unreadable');
 		}
 	}
+	const { dragging, on } = useFileDrop((dropped) => void upload(dropped));
 </script>
 
 <template>
-	<div class="flex flex-col gap-1">
+	<div class="flex flex-col gap-1" :data-testid="`${name}-drop`" v-on="on">
 		<span class="text-sm font-medium" aria-hidden="true">{{
 			t('editor.icon')
 		}}</span>
@@ -58,7 +62,8 @@
 				<PopoverTrigger>
 					<button
 						type="button"
-						class="group relative cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg"
+						class="group relative cursor-pointer rounded-lg outline-offset-2 outline-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg"
+						:class="{ 'outline-2 outline-dashed': dragging }"
 						:aria-label="t('editor.iconChoose')"
 						:title="t('editor.iconChoose')"
 						:data-testid="name"
@@ -103,14 +108,27 @@
 								@click="choose(ICON_PREFIX + one)"
 							/>
 						</div>
-						<Button
-							variant="secondary"
-							size="sm"
-							:leading-icon="ImagePlus"
-							:data-testid="`${name}-upload`"
-							@click="file?.click()"
-							>{{ t('editor.iconUpload') }}</Button
+						<div
+							class="flex flex-col items-center gap-1.5 rounded-lg border border-dashed p-3"
+							:class="
+								dragging
+									? 'border-primary bg-line/60'
+									: 'border-line-2'
+							"
+							v-on="on"
 						>
+							<Button
+								variant="secondary"
+								size="sm"
+								:leading-icon="ImagePlus"
+								:data-testid="`${name}-upload`"
+								@click="file?.click()"
+								>{{ t('editor.iconUpload') }}</Button
+							>
+							<span class="text-xs text-muted">{{
+								t('editor.iconDrop')
+							}}</span>
+						</div>
 					</div>
 				</PopoverContent>
 			</Popover>

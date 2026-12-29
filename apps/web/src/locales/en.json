@@ -389,6 +389,8 @@
 		"body": "Your data is safe, only the connection is missing. The desktop app opens your vault without a server, too."
 	},
 	"editor": {
+		"totpDrop": "You can also drop a picture of the QR code here.",
+		"iconDrop": "or drop a picture here",
 		"icon": "Icon",
 		"iconChoose": "Choose an icon",
 		"iconRemove": "Remove the icon",
@@ -576,6 +578,8 @@
 		"continue": "Continue"
 	},
 	"transfer": {
+		"chooseKeyFile": "Choose a key file",
+		"dropFile": "Drop a file here",
 		"nav": "Export and import",
 		"title": "Export and import",
 		"loadFailed": "The vault could not be loaded.",
@@ -1155,6 +1159,7 @@
 		"giveUp": "Give up in the web app"
 	},
 	"attachments": {
+		"max": "At most {max} per file",
 		"title": "Attachments",
 		"none": "No attachments.",
 		"add": "Add file",
@@ -1173,6 +1178,7 @@
 		"tooLarge": "The file is too large. This server takes attachments up to {max}."
 	},
 	"send": {
+		"dropFile": "Drop a file here",
 		"fileMax": "at most {max}",
 		"nav": "Send",
 		"title": "Send and requests",

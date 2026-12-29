@@ -188,6 +188,7 @@
 					v-model="file"
 					testid="send-file"
 					:prompt="t('send.pickFile')"
+					:drop="t('send.dropFile')"
 					:other="t('send.otherFile')"
 					:hint="fileHint"
 				/>

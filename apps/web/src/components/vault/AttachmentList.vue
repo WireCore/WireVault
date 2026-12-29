@@ -16,6 +16,7 @@
 		type Attachment,
 		type DecryptedItem,
 	} from '@wirevault/client/stores/items';
+	import { useSessionStore } from '@wirevault/client/stores/session';
 	import { formatBytes, previewKind } from '@wirevault/ui/attachments';
 	import { useErrorText } from '@wirevault/ui/errorText';
 	import { saveFile } from '../../lib/transfer';
@@ -54,6 +55,8 @@
 	} | null>(null);
 
 	const size = (bytes: number) => formatBytes(bytes, locale.value);
+	const session = useSessionStore();
+	const max = computed(() => session.instance?.attachmentMaxFileBytes);
 
 	function fail(e: unknown) {
 		const limit = (e as { limit?: number } | null)?.limit;
@@ -272,6 +275,9 @@
 				>{{ t('attachments.add') }}</Button
 			>
 			<span class="text-sm text-muted">{{ t('attachments.drop') }}</span>
+			<span v-if="max" class="text-[13px] text-muted">{{
+				t('attachments.max', { max: size(max) })
+			}}</span>
 		</div>
 		<Dialog
 			:open="!!preview"
