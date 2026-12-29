@@ -504,6 +504,31 @@ test('generator shows symbols and the underscore in the info colour and gives bo
 	}
 });
 
+test('saving takes a pasted ssh key along, or stops if it cannot be read', async () => {
+	const w = await newEditor('sshKey');
+	await id(w, 'ssh-paste').setValue('KEY');
+	crypto.importSshKey.mockRejectedValueOnce(new Error('SSH_MALFORMED'));
+	await click(w, 'save');
+	expect(crypto.sealItem).not.toHaveBeenCalled();
+	expect(id(w, 'form-error').text()).toBe(en.editor.sshPending);
+	crypto.importSshKey.mockResolvedValueOnce({
+		kind: 'private',
+		algorithm: 'ssh-ed25519',
+		comment: '',
+		publicOpenssh: 'ssh-ed25519 AAAA',
+		fingerprintSha256: 'SHA256:abc',
+		privateOpenssh: 'PRIVATE',
+		securityKey: false,
+		sourceFormat: 'openSsh',
+	});
+	await click(w, 'save');
+	const sealed = crypto.sealItem.mock.calls[0][3] as ItemJs;
+	expect(sealed.sections[0].fields[0].value).toMatchObject({
+		privateKey: 'PRIVATE',
+		publicKey: 'ssh-ed25519 AAAA',
+	});
+});
+
 test('ssh import asks for the passphrase of an encrypted key and fills the field', async () => {
 	const w = await newEditor('sshKey');
 	await id(w, 'ssh-paste').setValue('-----BEGIN OPENSSH PRIVATE KEY-----');

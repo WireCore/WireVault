@@ -487,9 +487,28 @@ test('new item with a dirty draft asks first and keeps the draft on "no"', async
 	await flushPromises();
 	document.querySelector<HTMLElement>('[data-testid="type-note"]')!.click();
 	await flushPromises();
-	expect(
-		wrapper.get<HTMLInputElement>('[data-testid=title]').element.value
-	).toBe('');
+	// The new one opens in a dialog.
+	const title = document.querySelector<HTMLInputElement>(
+		'[role=dialog] [data-testid=title]'
+	)!;
+	expect(title.value).toBe('');
+	expect(wrapper.find('[data-testid=item-detail]').exists()).toBe(true);
+
+	// Escape asks before it discards what was typed.
+	title.value = 'typed';
+	title.dispatchEvent(new Event('input'));
+	await flushPromises();
+	const escape = async (sure: boolean) => {
+		ui.confirm.mockResolvedValueOnce(sure);
+		title.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+		);
+		await flushPromises();
+	};
+	await escape(false);
+	expect(document.querySelector('[data-testid=item-editor]')).toBeTruthy();
+	await escape(true);
+	expect(document.querySelector('[data-testid=item-editor]')).toBeNull();
 });
 
 test('choosing another item closes a clean editor; a dirty one asks', async () => {

@@ -497,6 +497,7 @@
 		"sshModeGenerate": "Generate new",
 		"sshDrop": "Drop a key file here",
 		"sshFormats": "OpenSSH, PEM, PKCS#8, PuTTY PPK, DSA",
+		"sshPending": "The SSH key has not been taken over yet. Check the pasted text or enter the passphrase.",
 		"sshPassphraseNote": "In the vault the key is stored without its passphrase, encrypted with your vault instead.",
 		"iconUpload": "Upload a picture"
 	},

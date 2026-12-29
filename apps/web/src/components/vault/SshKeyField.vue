@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, ref, useId } from 'vue';
+	import { computed, inject, onUnmounted, ref, useId } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Download } from '@lucide/vue';
 	import {
@@ -18,6 +18,7 @@
 	import type { SshKey } from '@wirevault/core-wasm';
 	import { cryptoApi } from '@wirevault/client/crypto/cryptoApi';
 	import FieldView from '@wirevault/ui/FieldView.vue';
+	import { PENDING_INPUT } from './editorModel';
 	import SshCertificateStatus from './SshCertificateStatus.vue';
 
 	type Value = {
@@ -107,6 +108,7 @@
 			fromFile.value = false;
 			pasted.value = '';
 			passphrase.value = '';
+			return true;
 		} catch (e) {
 			if (
 				e instanceof Error &&
@@ -121,20 +123,41 @@
 				if (fromFile.value) pasted.value = '';
 				fromFile.value = false;
 			}
+			return false;
 		} finally {
 			busy.value = false;
 		}
 	}
 
+	let importing: Promise<boolean> = Promise.resolve(true);
 	const importText = () =>
-		run(
+		(importing = run(
 			() =>
 				cryptoApi.importSshKey(
 					new TextEncoder().encode(pasted.value),
 					needsPassphrase.value ? passphrase.value : undefined
 				),
 			true
+		));
+
+	// A pasted key is taken over right away: the text arrives after the event.
+	const onPaste = () =>
+		setTimeout(() => {
+			if (pasted.value.trim() && !busy.value) void importText();
+		});
+	// Saving takes a key along that is still only text; it never drops it.
+	const pending = inject(PENDING_INPUT, undefined);
+	async function takePending() {
+		await importing;
+		return (
+			hasKey.value ||
+			mode.value !== 'import' ||
+			!pasted.value.trim() ||
+			importText()
 		);
+	}
+	pending?.add(takePending);
+	onUnmounted(() => pending?.delete(takePending));
 
 	async function chooseFile(files: File[]) {
 		const file = files[0];
@@ -256,6 +279,7 @@
 						:id="`${uid}-paste`"
 						v-model="pasted"
 						data-testid="ssh-paste"
+						@paste="onPaste"
 						:invalid="!!props.missing"
 						:aria-describedby="props.missing"
 						autocomplete="off"

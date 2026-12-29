@@ -36,7 +36,7 @@
 		},
 		{ immediate: true }
 	);
-	// Only empty values of known text-like types stay out; unknown types
+	// Only empty values of known text-like types and SSH keys stay out; unknown types
 	// always show the notice and a boolean `false` shows as "No".
 	const TEXT_LIKE = [
 		'text',
@@ -53,10 +53,13 @@
 		'select',
 	];
 	const shown = (s: SectionJs) =>
-		s.fields.filter(
-			(f) =>
-				!TEXT_LIKE.includes(f.type) ||
-				(f.value !== '' && f.value !== null && f.value !== undefined)
+		s.fields.filter((f) =>
+			f.type === 'sshKey'
+				? !!(f.value as { publicKey?: string } | null)?.publicKey
+				: !TEXT_LIKE.includes(f.type) ||
+					(f.value !== '' &&
+						f.value !== null &&
+						f.value !== undefined)
 		);
 	// The notes stand in a card of their own.
 	const cards = (s: SectionJs) => {

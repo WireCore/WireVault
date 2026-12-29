@@ -1,5 +1,5 @@
 <script setup lang="ts">
-	import { computed, ref } from 'vue';
+	import { computed, provide, ref } from 'vue';
 	import { useI18n } from 'vue-i18n';
 	import { Link, Pencil, Plus, Rows3 } from '@lucide/vue';
 	import {
@@ -25,7 +25,12 @@
 		useItemsStore,
 		type DecryptedItem,
 	} from '@wirevault/client/stores/items';
-	import { FIELD_TYPES, emptyValue, fieldSpan } from './editorModel';
+	import {
+		FIELD_TYPES,
+		PENDING_INPUT,
+		emptyValue,
+		fieldSpan,
+	} from './editorModel';
 	import {
 		plain,
 		useTypeChoices,
@@ -39,7 +44,12 @@
 	import { typeIcon } from './typeIcons';
 
 	// A draft (revision 0) or an item to edit.
-	const props = defineProps<{ entry: DecryptedItem }>();
+	// `footer`: the element of a dialog's footer that takes the buttons.
+	const props = defineProps<{
+		entry: DecryptedItem;
+		inDialog?: boolean;
+		footer?: HTMLElement | null;
+	}>();
 	const emit = defineEmits<{ saved: [entry: DecryptedItem]; cancel: [] }>();
 	const i18n = useI18n();
 	const { t } = i18n;
@@ -79,6 +89,8 @@
 	// The server refuses writes to a vault with `read`; the editor does not offer them.
 	const writable = computed(() => canEditItem(items, props.entry));
 	const busy = ref(false);
+	const pending = new Set<() => Promise<boolean>>();
+	provide(PENDING_INPUT, pending);
 	const error = ref('');
 	const dirty = computed(
 		() => JSON.stringify(draft.value) !== startJson.value
@@ -223,6 +235,11 @@
 		busy.value = true;
 		error.value = '';
 		try {
+			for (const take of pending)
+				if (!(await take())) {
+					error.value = t('editor.sshPending');
+					return;
+				}
 			const item = copy(draft.value);
 			missing.value = template.value
 				? await cryptoApi.missingRequired(item, copy(template.value))
@@ -282,7 +299,7 @@
 
 <template>
 	<article v-if="ready" data-testid="item-editor" class="flex flex-col">
-		<div class="flex flex-col gap-5 p-4 lg:p-6">
+		<div class="flex flex-col gap-5" :class="!inDialog && 'p-4 lg:p-6'">
 			<header class="flex flex-wrap items-end gap-3">
 				<IconPicker
 					v-model="icon"
@@ -458,30 +475,37 @@
 				t('vault.readOnly')
 			}}</Alert>
 		</div>
-		<footer
-			class="sticky bottom-0 z-10 flex items-center justify-end gap-3 border-t border-line bg-bg px-4 py-3 lg:px-6"
-		>
-			<span
-				v-if="dirty"
-				role="status"
-				class="me-auto text-sm text-muted"
-				data-testid="unsaved"
-				>{{ t('editor.unsaved') }}</span
+		<Teleport :to="footer" :disabled="!footer">
+			<footer
+				class="flex items-center justify-end gap-3"
+				:class="
+					inDialog
+						? 'w-full'
+						: 'sticky bottom-0 z-10 border-t border-line bg-bg px-4 py-3 lg:px-6'
+				"
 			>
-			<Button
-				variant="text"
-				data-testid="cancel"
-				:disabled="busy"
-				@click="cancel"
-				>{{ t('editor.cancel') }}</Button
-			>
-			<Button
-				v-if="writable"
-				data-testid="save"
-				:disabled="busy"
-				@click="save"
-				>{{ t('editor.save') }}</Button
-			>
-		</footer>
+				<span
+					v-if="dirty"
+					role="status"
+					class="me-auto text-sm text-muted"
+					data-testid="unsaved"
+					>{{ t('editor.unsaved') }}</span
+				>
+				<Button
+					variant="text"
+					data-testid="cancel"
+					:disabled="busy"
+					@click="cancel"
+					>{{ t('editor.cancel') }}</Button
+				>
+				<Button
+					v-if="writable"
+					data-testid="save"
+					:disabled="busy"
+					@click="save"
+					>{{ t('editor.save') }}</Button
+				>
+			</footer>
+		</Teleport>
 	</article>
 </template>

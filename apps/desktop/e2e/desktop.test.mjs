@@ -163,7 +163,13 @@ async function newItem(type, title) {
 async function save() {
 	// A DOM click: a toast may cover the button.
 	await press('[data-testid="save"]');
-	await until('saved', () => exists('[data-testid="item-detail"]'));
+	// A new entry is in a dialog: it fades out over the details.
+	await until(
+		'saved',
+		async () =>
+			(await exists('[data-testid="item-detail"]')) &&
+			!(await exists('[role="dialog"]'))
+	);
 }
 async function openItem(title) {
 	await go('#/');

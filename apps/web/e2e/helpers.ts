@@ -363,7 +363,17 @@ export async function moveToTrash(page: Page) {
 	await page.getByRole('menuitem', { name: 'Move to trash' }).click();
 }
 export async function save(page: Page) {
+	// A new entry is filled in in a dialog, maybe over the details of another
+	// one: those of the new one show at its own address.
+	const editor = page.getByTestId('item-editor');
+	const isNew = await page
+		.getByRole('dialog')
+		.filter({ has: editor })
+		.count();
+	const before = page.url();
 	await page.getByTestId('save').click();
+	await expect(editor).toHaveCount(0);
+	if (isNew) await expect(page).not.toHaveURL(before);
 	await expect(page.getByTestId('item-detail')).toBeVisible();
 }
 // The older versions of the open entry, behind the same menu.

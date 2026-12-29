@@ -54,6 +54,7 @@ import {
 	writableVaults,
 } from '../../lib/editing';
 import { offline } from '../../lib/offline';
+import { takePending } from '../../lib/pendingInput';
 import { canArrange, type NodeEdit } from '../../lib/places';
 import { scanned, scannedTotp } from '../../lib/scanned';
 import { useStore, useStoreVersion } from '../../lib/storeBridge';
@@ -349,8 +350,12 @@ export default function EditItem() {
 		let current: DecryptedItem | undefined;
 		setBusy(true);
 		setError('');
+		const item = plain(draft!);
 		try {
-			const item = plain(draft!);
+			if (!(await takePending(item))) {
+				setError(t('edit.sshPending'));
+				return;
+			}
 			const gaps = template
 				? await cryptoApi.missingRequired(item, plain(template))
 				: [];
@@ -419,7 +424,7 @@ export default function EditItem() {
 				keepDraft({
 					account,
 					entry: current,
-					item: plain(draft!),
+					item,
 					vaultId,
 					folderId,
 				});

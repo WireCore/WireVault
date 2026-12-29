@@ -339,6 +339,8 @@ export const de = {
 	'edit.sshPaste': 'Privaten Schlüssel einfügen',
 	'edit.sshPassphrase': 'Passphrase des Schlüssels',
 	'edit.sshImport': 'Schlüssel importieren',
+	'edit.sshPending':
+		'Der SSH-Schlüssel ist noch nicht übernommen. Prüfe den eingefügten Text oder gib die Passphrase ein.',
 	'edit.error': 'Etwas ist schiefgelaufen. Bitte versuche es erneut.',
 	'edit.errors.ITEM_TOO_LARGE':
 		'Der Eintrag ist zu groß zum Speichern. Kürze den Text oder entferne Inhalte.',

@@ -16,6 +16,7 @@ import {
 	MASTER_PASSWORD,
 	pace,
 	quietStart,
+	save,
 	shot,
 	test,
 	vaultLoaded,
@@ -195,8 +196,7 @@ test('setup, keys and the empty vault', async () => {
 		await page.getByTestId('value-username').fill(user);
 		await page.getByTestId('value-url').fill(url);
 		await page.getByTestId('value-password').fill(password);
-		await page.getByTestId('save').click();
-		await expect(page.getByTestId('item-detail')).toBeVisible();
+		await save(page);
 	}
 	// Healthy passwords only: the report without findings. The E2E server has
 	// no leak check upstream, so the range query is answered with "no hits";
@@ -309,8 +309,7 @@ test('new entries, the editor, history and the key export', async () => {
 	await page.getByTestId('type-apiCredential').click();
 	await page.getByTestId('title').fill('Registry-Token CI');
 	await page.getByTestId('value-token').fill('wv-registry-token-0123456789');
-	await page.getByTestId('save').click();
-	await expect(page.getByTestId('item-detail')).toBeVisible();
+	await save(page);
 	await boardShot('API-Zugang');
 
 	// The editor of a login, the question when leaving it, then history.
@@ -323,8 +322,7 @@ test('new entries, the editor, history and the key export', async () => {
 	await expect(page.getByRole('alertdialog')).toBeVisible();
 	await boardShot('Ungespeichert');
 	await page.getByRole('button', { name: 'Weiter bearbeiten' }).click();
-	await page.getByTestId('save').click();
-	await expect(page.getByTestId('item-detail')).toBeVisible();
+	await save(page);
 	await openHistory(page);
 	await page.getByTestId('history-version').first().click();
 	await expect(page.getByTestId('history-restore')).toBeEnabled();
@@ -405,8 +403,7 @@ test('database, WLAN with QR, certificate, kubeconfig, SSH certificate, attachme
 		await page.getByTestId('title').fill(title);
 		await fill(values);
 		await boardShot(`${board}-neu`);
-		await page.getByTestId('save').click();
-		await expect(page.getByTestId('item-detail')).toBeVisible();
+		await save(page);
 	};
 	await create('database', 'Kundendatenbank', 'Datenbank', {
 		host: 'db-01.nordlicht.example',
@@ -481,8 +478,7 @@ test('database, WLAN with QR, certificate, kubeconfig, SSH certificate, attachme
 		.fill(readTmp(`${dir}/key-cert.pub`));
 	await expect(page.getByTestId('ssh-certificate-status')).toBeVisible();
 	await boardShot('SSH-Zertifikat-neu');
-	await page.getByTestId('save').click();
-	await expect(page.getByTestId('item-detail')).toBeVisible();
+	await save(page);
 	await boardShot('SSH-Zertifikat-detail');
 });
 
@@ -701,8 +697,7 @@ test('sharing, Send, requests and their public pages', async () => {
 	await page.getByTestId('new-item').click();
 	await page.getByTestId('type-login').click();
 	await page.getByTestId('title').fill('GitHub');
-	await page.getByTestId('save').click();
-	await expect(page.getByTestId('item-detail')).toBeVisible();
+	await save(page);
 	await page.getByTestId('item-share').click();
 	await expect(page.getByTestId('item-share-role')).toBeVisible();
 	await boardShot('Eintrag-teilen');

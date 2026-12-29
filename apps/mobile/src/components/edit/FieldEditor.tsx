@@ -19,7 +19,7 @@ import {
 	WandSparkles,
 	X,
 } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
 	Pressable,
 	TextInput,
@@ -28,6 +28,7 @@ import {
 } from 'react-native';
 import { t, type TextKey } from '../../i18n';
 import { GENERATOR_DEFAULTS, generate } from '../../lib/generator';
+import { pendingInput } from '../../lib/pendingInput';
 import { useColor } from '../ui/useColor';
 import { ChoiceBox, TextBox } from './TextBox';
 
@@ -146,6 +147,7 @@ export function FieldEditor({
 	if (field.type === 'sshKey')
 		return (
 			<SshKeyEditor
+				id={field.id}
 				label={label}
 				value={field.value as SshValue | null}
 				onChange={setValue}
@@ -358,11 +360,13 @@ type SshKey = {
 /// The SSH key of an item: a new Ed25519 key from the core, or a pasted
 /// private key (with its passphrase when it has one).
 function SshKeyEditor({
+	id,
 	label,
 	value,
 	onChange,
 	testID,
 }: {
+	id: string;
 	label: string;
 	value: SshValue | null;
 	onChange: (value: SshValue) => void;
@@ -378,25 +382,57 @@ function SshKeyEditor({
 		setError('');
 		try {
 			const key = await work();
-			onChange({
+			const next: SshValue = {
 				...(value?.certificate && { certificate: value.certificate }),
 				privateKey: key.privateOpenssh ?? null,
 				publicKey: key.publicOpenssh,
 				fingerprint: key.fingerprintSha256,
 				keyType: key.algorithm,
 				comment: key.comment,
-			});
+			};
+			onChange(next);
 			setPasted('');
 			setPassphrase('');
 			setNeedsPassphrase(false);
+			return next;
 		} catch (e) {
 			if ((e as Error).message === 'SSH_PASSPHRASE_REQUIRED')
 				setNeedsPassphrase(true);
 			else setError(errorText(e));
+			return null;
 		} finally {
 			setBusy(false);
 		}
 	}
+	const importing = useRef<Promise<SshValue | null> | null>(null);
+	function importKey(text: string) {
+		const work = run(() =>
+			cryptoApi.importSshKey(
+				new TextEncoder().encode(text),
+				needsPassphrase ? passphrase : undefined
+			)
+		);
+		importing.current = work;
+		void work.finally(() => {
+			if (importing.current === work) importing.current = null;
+		});
+		return work;
+	}
+	// A pasted key is taken over right away. There is no paste event: many
+	// characters at once are one.
+	function onPasted(text: string) {
+		setPasted(text);
+		if (!busy && text.length - pasted.length > 40) void importKey(text);
+	}
+	// Saving takes a key along that is still only text; it never drops it.
+	useEffect(() => {
+		if (!pasted.trim()) return;
+		pendingInput.set(
+			id,
+			async () => (await importing.current) ?? importKey(pasted)
+		);
+		return () => void pendingInput.delete(id);
+	});
 	return (
 		<View className="gap-2" testID={testID}>
 			<Text className="font-sans-medium text-[13px]">{label}</Text>
@@ -427,7 +463,7 @@ function SshKeyEditor({
 			<TextBox
 				label={t('edit.sshPaste')}
 				value={pasted}
-				onChangeText={setPasted}
+				onChangeText={onPasted}
 				multiline
 				mono
 				autoCapitalize="none"
@@ -447,14 +483,7 @@ function SshKeyEditor({
 				<Button
 					variant="secondary"
 					loading={busy}
-					onPress={() =>
-						void run(() =>
-							cryptoApi.importSshKey(
-								new TextEncoder().encode(pasted),
-								needsPassphrase ? passphrase : undefined
-							)
-						)
-					}
+					onPress={() => void importKey(pasted)}
 					testID={`${testID}-import`}
 				>
 					{t('edit.sshImport')}

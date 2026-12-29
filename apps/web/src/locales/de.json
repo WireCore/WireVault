@@ -497,6 +497,7 @@
 		"sshModeGenerate": "Neu erzeugen",
 		"sshDrop": "Schlüsseldatei hierher ziehen",
 		"sshFormats": "OpenSSH, PEM, PKCS#8, PuTTY PPK, DSA",
+		"sshPending": "Der SSH-Schlüssel ist noch nicht übernommen. Prüfe den eingefügten Text oder gib die Passphrase ein.",
 		"sshPassphraseNote": "Im Tresor liegt der Schlüssel ohne Passphrase, dafür mit deinem Tresor verschlüsselt.",
 		"iconUpload": "Eigenes Bild hochladen"
 	},

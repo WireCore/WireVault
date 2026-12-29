@@ -316,6 +316,8 @@ export const en: Record<keyof typeof de, string> = {
 	'edit.sshPaste': 'Paste private key',
 	'edit.sshPassphrase': 'Passphrase of the key',
 	'edit.sshImport': 'Import key',
+	'edit.sshPending':
+		'The SSH key has not been taken over yet. Check the pasted text or enter the passphrase.',
 	'edit.error': 'Something went wrong. Please try again.',
 	'edit.errors.ITEM_TOO_LARGE':
 		'The item is too large to save. Shorten the text or remove content.',

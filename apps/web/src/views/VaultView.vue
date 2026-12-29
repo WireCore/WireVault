@@ -34,6 +34,8 @@
 	import {
 		Alert,
 		Button,
+		Dialog,
+		DialogContent,
 		EmptyState,
 		IconButton,
 		Input,
@@ -139,6 +141,9 @@
 	// The item in the editor: a new draft or the selected item.
 	const editing = ref<DecryptedItem | null>(null);
 	const editor = ref<InstanceType<typeof ItemEditor>>();
+	// A new one is filled in in a dialog, over whatever is open.
+	const creating = computed(() => editing.value?.revision === 0);
+	const editorFooter = ref<HTMLElement | null>(null);
 	const chooserOpen = ref(false);
 	const data = useDataStore();
 
@@ -645,8 +650,7 @@
 			filter.value.kind === 'all' &&
 			!filtered.value &&
 			!entries.value.length &&
-			!unreadable.value.length &&
-			!editing.value
+			!unreadable.value.length
 	);
 
 	async function folderAction(action: LevelAction, vaultId: string) {
@@ -1134,10 +1138,10 @@
 				</section>
 				<section
 					class="flex min-w-0 flex-col"
-					:class="{ 'p-4 lg:p-6': !editing }"
+					:class="{ 'p-4 lg:p-6': !editing || creating }"
 				>
 					<ItemEditor
-						v-if="editing"
+						v-if="editing && !creating"
 						ref="editor"
 						:key="editing.id"
 						:entry="editing"
@@ -1205,6 +1209,32 @@
 			:vault="chosen"
 			@created="openVault"
 		/>
+		<!-- A click beside it does not close it: it holds what was typed. -->
+		<Dialog
+			:open="creating"
+			:close-on-interact-outside="false"
+			@update:open="$event || closeEditor()"
+		>
+			<DialogContent
+				:title="t('editor.newItem')"
+				size="xl"
+				scroll-behavior="inside"
+			>
+				<ItemEditor
+					v-if="editing && creating"
+					ref="editor"
+					:key="editing.id"
+					:entry="editing"
+					in-dialog
+					:footer="editorFooter"
+					@saved="saved"
+					@cancel="editing = null"
+				/>
+				<template #footer>
+					<div ref="editorFooter" class="w-full" />
+				</template>
+			</DialogContent>
+		</Dialog>
 		<TypeChooser
 			v-model:open="chooserOpen"
 			:vault-id="target"
