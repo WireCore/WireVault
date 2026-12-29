@@ -1,6 +1,6 @@
 [package]
 name = "wirevault-core"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 license.workspace = true
 authors.workspace = true
 edition.workspace = true

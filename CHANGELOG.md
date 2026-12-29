@@ -6,15 +6,17 @@ All notable changes to WireVault are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0-rc.5] - 2026-12-29
+
 ### Changed
 
 - A new entry is filled in in a dialog.
 
 ### Fixed
 
-- A pasted SSH key is imported right away, also in the phone app, and saving takes it along. Before, an
-  entry saved without "Import key" stayed empty and showed only the export
-  button.
+- A pasted SSH key is imported right away, also in the phone app, and saving
+  takes it along. Before, an entry saved without "Import key" stayed empty and
+  showed only the export button.
 
 ## [0.1.0-rc.4] - 2026-12-29
 
