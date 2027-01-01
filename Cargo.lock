@@ -2998,7 +2998,7 @@ checksum = "26541387415a1e829df5d532aad019fb11bc723e2b5bc99edefa4cf5bfad0de7"
 dependencies = [
  "ct-codecs",
  "getrandom 0.2.17",
- "rpassword",
+ "rpassword 7.5.5",
  "scrypt 0.11.0",
 ]
 
@@ -4276,6 +4276,17 @@ dependencies = [
  "libc",
  "rtoolbox",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rpassword"
+version = "8.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31faf93cc417e2ac862450bc241c6ec2453ad2e35cf3a6721e5fd5617ef6de8f"
+dependencies = [
+ "libc",
+ "rtoolbox",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -5677,7 +5688,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -7075,7 +7086,7 @@ dependencies = [
  "keyring",
  "local-listen",
  "nix",
- "rpassword",
+ "rpassword 8.0.0",
  "rustls",
  "serde",
  "serde_json",
