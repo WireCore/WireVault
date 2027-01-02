@@ -4,6 +4,12 @@ updates:
       directory: /
       schedule:
           interval: weekly
+      # Expo fixes these versions (expo/bundledNativeModules.json): they move with the SDK.
+      ignore:
+          - dependency-name: react
+          - dependency-name: react-dom
+          - dependency-name: react-native
+          - dependency-name: react-native-svg
       groups:
           minor-and-patch:
               update-types: [minor, patch]
