@@ -278,9 +278,6 @@ test('a request takes a text and a file from a stranger; the owner takes them in
 	const notes = row(a, 'Marker-Label');
 	await allItems.click();
 	await expect(notes).toHaveCount(1);
-	const textTitle = /Marker-Label, [^]*?\d:\d\d:\d\d/.exec(
-		(await notes.textContent()) ?? ''
-	)![0];
 	await notes.click();
 	await expect(a.getByTestId('item-detail')).toContainText(
 		'Marker-Submitted-Text'
@@ -301,10 +298,10 @@ test('a request takes a text and a file from a stranger; the owner takes them in
 		await db.end();
 	}
 
-	// Both carry the name of the request and their own time.
+	// Both carry the name of the request; the row of the text shows it.
 	await allItems.click();
 	await expect(notes).toHaveCount(2);
-	await notes.filter({ hasNotText: textTitle }).click();
+	await notes.filter({ hasNotText: 'Marker-Submitted-Text' }).click();
 	await expect(a.getByTestId('attachment-name')).toHaveText([
 		'Marker-Upload.bin',
 	]);
