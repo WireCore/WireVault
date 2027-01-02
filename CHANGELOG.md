@@ -6,6 +6,20 @@ All notable changes to WireVault are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2027-01-02
+
+First final release: everything of the release candidates
+[0.1.0-rc.3](https://github.com/WireCore/WireVault/releases/tag/0.1.0-rc.3),
+[0.1.0-rc.4](https://github.com/WireCore/WireVault/releases/tag/0.1.0-rc.4) and
+[0.1.0-rc.5](https://github.com/WireCore/WireVault/releases/tag/0.1.0-rc.5), and
+the following.
+
+### Security
+
+- Desktop app on Linux: another user of the same computer could cut the app off
+  the system bus or make it use up memory. Updated `zbus` and `zvariant`
+  (RUSTSEC-2026-0724, RUSTSEC-2026-0740, RUSTSEC-2026-0741, RUSTSEC-2026-0752).
+
 ## [0.1.0-rc.5] - 2026-12-29
 
 ### Changed

@@ -1,7 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkAudit } from './audit.mjs';
-import { ALLOWLIST, fromCargo } from './cargo-audit.mjs';
+import { fromCargo } from './cargo-audit.mjs';
+
+const allowlist = [
+	{
+		id: 'RUSTSEC-2026-0724:zbus@5',
+		package: 'zbus',
+		reason: 'r',
+		expires: '2027-03-31',
+	},
+];
 
 const check = (today, ...found) =>
 	checkAudit(
@@ -13,7 +22,7 @@ const check = (today, ...found) =>
 				})),
 			},
 		}),
-		ALLOWLIST,
+		allowlist,
 		today
 	).failures;
 const zbus5 = ['RUSTSEC-2026-0724', 'zbus', '5.19.0'];

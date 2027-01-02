@@ -495,7 +495,7 @@ pub fn serve(listener: TcpListener, server: Server, seen: mpsc::Sender<String>) 
                     let expires_at = match server {
                         Server::ExpiresSoon => json!(in_3_seconds()),
                         Server::NoExpiry => Value::Null,
-                        _ => json!("2027-01-01T00:00:00.000Z"),
+                        _ => json!("2099-01-01T00:00:00.000Z"),
                     };
                     (
                         "201 Created",

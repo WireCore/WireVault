@@ -1,6 +1,6 @@
 [package]
 name = "wirevault-desktop"
-version = "0.1.0-rc.5"
+version = "0.1.0"
 description = "Desktop app of the WireVault password manager."
 license.workspace = true
 authors.workspace = true

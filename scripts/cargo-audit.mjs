@@ -5,14 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { checkAudit } from './audit.mjs';
 
 // id: advisory, crate and major version, so another major still fails.
-export const ALLOWLIST = [
-	{
-		id: 'RUSTSEC-2026-0724:zbus@5',
-		package: 'zbus',
-		reason: 'fixed only in zbus 6.9, the Tauri plugins and the keyring crates still need 5; a local user can cut the Linux desktop app off the system bus, which then locks and connects again (lockwatch.rs)',
-		expires: '2027-03-31',
-	},
-];
+export const ALLOWLIST = [];
 
 // The shape checkAudit reads. RustSec often gives no severity: all block.
 export function fromCargo(report) {

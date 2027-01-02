@@ -57,7 +57,7 @@ pub fn start(
 
 /// Watches again after a lost connection. Losing it locks, as a lock or
 /// suspend could go unheard until the next one stands: another user of the
-/// computer can cut zbus 5 off the bus (RUSTSEC-2026-0724).
+/// computer could cut zbus before 5.19.1 off the bus (RUSTSEC-2026-0724).
 #[cfg(target_os = "linux")]
 async fn keep_watching(
     connect: &(impl Fn() -> zbus::Result<zbus::connection::Builder<'static>> + Sync),
