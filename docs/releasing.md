@@ -507,7 +507,7 @@ release. The sections below hold the details.
 - [ ] CLI jobs that never ran: the `ubuntu-22.04-arm` runner, the macOS
       build of the CLI (`aws-lc-sys`, and the `aarch64-apple-darwin` cross
       build on the Intel runner), the Windows CI (`cli-windows`) with the
-      toolchain 1.96.0 of `rust-toolchain.toml`, and the `cli-image` jobs
+      toolchain 1.101.0 of `rust-toolchain.toml`, and the `cli-image` jobs
       of `ci.yml` and `release.yml` (arm64 under QEMU).
 - [ ] A full Windows `cargo check` of the CLI: the `cfg(windows)` calls in
       the `execute` path (the MCP job object of `run_with_secrets`) were

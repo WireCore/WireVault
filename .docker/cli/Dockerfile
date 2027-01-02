@@ -2,7 +2,7 @@
 # docker build -f .docker/cli/Dockerfile -t wirecore/wirevault-cli:dev .
 
 # ---------- Build Stage ----------
-FROM docker.io/library/rust:1.96-slim-bookworm AS builder
+FROM docker.io/library/rust:1.101-slim-bookworm AS builder
 
 WORKDIR /app
 
