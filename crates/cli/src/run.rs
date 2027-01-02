@@ -131,8 +131,8 @@ pub fn run(
 /// without, it inherits them. stdin is what `command` sets, by default
 /// inherited (an MCP server sets its own, never its stdio stream).
 ///
-/// `forward_signals`: on Unix, SIGINT and SIGTERM are caught once the
-/// command runs and forwarded to it; a SIGINT only when a process sent it
+/// `forward_signals`: on Unix, SIGINT and SIGTERM are caught just before the
+/// command starts and forwarded to it; a SIGINT only when a process sent it
 /// or it cannot have come from the terminal, which sends a Ctrl-C to the
 /// command itself. On Windows Ctrl-C reaches the command
 /// through the shared console and is ignored here, so the masking goes on
@@ -142,10 +142,16 @@ pub fn run_with(
     masked: Option<(&Masker, &mut (dyn Write + Send), &mut (dyn Write + Send))>,
     forward_signals: bool,
 ) -> io::Result<ExitStatus> {
+    // Caught before the spawn: a signal right after it is not lost.
+    let caught = if forward_signals {
+        signals::catch()
+    } else {
+        None
+    };
     let Some((masker, out, err)) = masked else {
         let mut child = command.spawn()?;
-        if forward_signals {
-            signals::forward(child.id());
+        if let Some(caught) = caught {
+            signals::forward(caught, child.id());
         }
         return child.wait();
     };
@@ -153,8 +159,8 @@ pub fn run_with(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    if forward_signals {
-        signals::forward(child.id());
+    if let Some(caught) = caught {
+        signals::forward(caught, child.id());
     }
     let child_out = child.stdout.take().expect("piped");
     let child_err = child.stderr.take().expect("piped");
@@ -243,18 +249,17 @@ mod signals {
     use signal_hook::iterator::SignalsInfo;
     use signal_hook::iterator::exfiltrator::WithOrigin;
 
-    /// Catches SIGINT and SIGTERM from here on and sends them on to `child`
-    /// from a thread. If they cannot be caught, nothing is forwarded: the
-    /// command runs on regardless.
-    ///
-    /// shortcut: caught only after the spawn, because the handler is
-    /// installed with the child's pid; a signal in the microseconds between
-    /// spawn and handler ends `wirevault` without being forwarded. Upgrade
-    /// by installing it before the spawn if that ever matters.
-    pub fn forward(child: u32) {
-        let Ok(mut signals) = SignalsInfo::<WithOrigin>::new([SIGINT, SIGTERM]) else {
-            return;
-        };
+    pub type Caught = SignalsInfo<WithOrigin>;
+
+    /// Catches SIGINT and SIGTERM from here on. `None` if they cannot be
+    /// caught: nothing is forwarded then, the command runs regardless.
+    pub fn catch() -> Option<Caught> {
+        SignalsInfo::new([SIGINT, SIGTERM]).ok()
+    }
+
+    /// Sends the caught signals on to `child` from a thread, also those that
+    /// came before this call.
+    pub fn forward(mut signals: Caught, child: u32) {
         let pid = Pid::from_raw(child as i32);
         std::thread::spawn(move || {
             for origin in signals.forever() {
@@ -282,11 +287,16 @@ mod signals {
 
 #[cfg(windows)]
 mod signals {
+    pub type Caught = ();
+
     /// Ctrl-C reaches the command through the console; here it is ignored.
-    pub fn forward(_child: u32) {
+    pub fn catch() -> Option<Caught> {
         // Set once per process; a second `run_with` keeps the first.
         let _ = ctrlc::set_handler(|| {});
+        Some(())
     }
+
+    pub fn forward(_caught: Caught, _child: u32) {}
 }
 
 #[cfg(test)]
