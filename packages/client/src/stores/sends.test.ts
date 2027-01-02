@@ -32,6 +32,7 @@ const api = vi.hoisted(() => ({
 	ackSubmission: vi.fn(),
 	putSend: vi.fn(),
 	createRequest: vi.fn(),
+	deleteRequest: vi.fn(),
 	listSends: vi.fn(),
 	listRequests: vi.fn(),
 	sendLimit: vi.fn(async () => 10),
@@ -111,6 +112,7 @@ beforeEach(() => {
 	items.attachments = new Map();
 	items.pending = [];
 	api.listSubmissions.mockResolvedValue([SUB]);
+	api.listRequests.mockResolvedValue([]);
 	api.openMeta.mockResolvedValue({ kind: 'text' });
 	openStream.mockResolvedValue([new TextEncoder().encode('Hallo')]);
 	items.save.mockImplementation(async (draft: Entry) => {
@@ -425,4 +427,86 @@ test('a note with the submission id in another vault does not count', async () =
 	await useSendsStore().intake(REQUEST);
 	expect(items.save).toHaveBeenCalledTimes(1);
 	expect(api.ackSubmission).toHaveBeenCalledWith('req', 'sub-1');
+});
+
+test('a note is named after the request, with the time where several may come', async () => {
+	api.openMeta.mockResolvedValue({ kind: 'file', name: 'vertrag.pdf' });
+	const sends = useSendsStore();
+	sends.owned.set('req', { label: 'Verträge' });
+	await sends.intake({ ...REQUEST, maxSubmissions: 1 });
+	expect((items.save.mock.calls[0][0] as Entry).item.title).toBe('Verträge');
+	// The file keeps its own name.
+	expect(items.uploadAttachment.mock.calls[0][2]).toBe('vertrag.pdf');
+
+	items.items = new Map();
+	await sends.intake(REQUEST);
+	expect((items.save.mock.calls[1][0] as Entry).item.title).toBe(
+		`Verträge, ${new Date(SUB.createdAt).toLocaleString()}`
+	);
+});
+
+test('a request goes once it is used up and nothing waits, by what the server says', async () => {
+	const sends = useSendsStore();
+	// The loaded list is older: it still shows a free slot.
+	sends.requests = [REQUEST];
+	const now = (change: Partial<SendRequestDto>) =>
+		api.listRequests.mockResolvedValue([
+			{ ...REQUEST, submissions: 2, pending: 0, ...change },
+		]);
+	now({ submissions: 1 });
+	await sends.intake(REQUEST);
+	now({ pending: 1 });
+	await sends.intake(REQUEST);
+	expect(api.deleteRequest).not.toHaveBeenCalled();
+	expect(sends.requests).toHaveLength(1);
+
+	now({});
+	await sends.intake(REQUEST);
+	expect(api.deleteRequest).toHaveBeenCalledWith('req');
+	expect(sends.requests).toEqual([]);
+});
+
+test('a request that cannot be deleted does not fail the intake', async () => {
+	api.listRequests.mockRejectedValue(new TypeError('offline'));
+	expect(await useSendsStore().intake(REQUEST)).toEqual({
+		taken: 1,
+		failed: [],
+	});
+});
+
+test('submissions open for a look without a note or an acknowledgement; one can be taken in alone', async () => {
+	const list = [
+		{ ...SUB, id: 'text' },
+		{ ...SUB, id: 'file', meta: 'file-meta' },
+		{ ...SUB, id: 'long', size: 70_000 },
+		{ ...SUB, id: 'bad', key: 'garbage' },
+	];
+	api.listSubmissions.mockResolvedValue(list);
+	api.openMeta.mockImplementation(async (_c, _k, meta: string) =>
+		meta === 'file-meta'
+			? { kind: 'file', name: 'vertrag.pdf' }
+			: { kind: 'text' }
+	);
+	crypto.unwrapSubmissionKey.mockImplementation(async (_k, envelope) => {
+		if (envelope === 'garbage') throw new Error('DECRYPT_FAILED');
+		return 60;
+	});
+	const sends = useSendsStore();
+	expect(await sends.openSubmissions(REQUEST)).toEqual([
+		{ submission: list[0], text: 'Hallo' },
+		{ submission: list[1], fileName: 'vertrag.pdf' },
+		{ submission: list[2], fileName: 'text.txt' },
+		{ submission: list[3], error: new Error('DECRYPT_FAILED') },
+	]);
+	// Only the text was loaded.
+	expect(api.getSubmission).toHaveBeenCalledTimes(1);
+	expect(await sends.submissionFile(REQUEST, list[1])).toMatchObject({
+		name: 'vertrag.pdf',
+	});
+	expect(items.save).not.toHaveBeenCalled();
+	expect(api.ackSubmission).not.toHaveBeenCalled();
+
+	expect((await sends.intake(REQUEST, 'file')).taken).toBe(1);
+	expect(api.ackSubmission.mock.calls).toEqual([['req', 'file']]);
+	crypto.unwrapSubmissionKey.mockImplementation(async () => 60);
 });

@@ -5,12 +5,13 @@ import {
 	Text,
 } from '@wirecore/wirelayer-native';
 import type { SendRequestDto } from '@wirevault/client/lib/sendApi';
-import { useSendsStore } from '@wirevault/client/stores/sends';
+import { useSendsStore, type Intake } from '@wirevault/client/stores/sends';
 import { router, useFocusEffect } from 'expo-router';
 import { File, FileText, Inbox, Plus } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SubmissionsSheet } from '../../components/SubmissionsSheet';
 import { CardGroup } from '../../components/ui/CardGroup';
 import { Note } from '../../components/ui/Note';
 import { PersonRow } from '../../components/ui/Rows';
@@ -26,8 +27,8 @@ const selectLists = (s: Sends) => [s.sends, s.requests, s.owned];
 
 /// M-Sends: the own Sends that can still be opened and the requests, each
 /// with what it was given; a request with waiting submissions shows them
-/// with "Ansehen", which takes them into its vault as notes (the client's
-/// intake). "+" makes a new Send (M-Send); a new request, deleting and
+/// with "Ansehen" (`SubmissionsSheet`), where each is taken into its vault
+/// as a note (the client's intake) or discarded. "+" makes a new Send (M-Send); a new request, deleting and
 /// the rest happen in the web app.
 export default function SendsScreen() {
 	const locale = useLocale();
@@ -35,7 +36,7 @@ export default function SendsScreen() {
 	const store = useSendsStore();
 	useStoreVersion(store, selectLists);
 	const [tab, setTab] = useState<'sends' | 'requests'>('sends');
-	const [busy, setBusy] = useState<string | null>(null);
+	const [viewed, setViewed] = useState<SendRequestDto | null>(null);
 	const [message, setMessage] = useState('');
 	const [error, setError] = useState('');
 
@@ -46,25 +47,17 @@ export default function SendsScreen() {
 		}, [store])
 	);
 
-	async function intake(r: SendRequestDto) {
-		setBusy(r.id);
-		setMessage('');
+	// What the sheet took in. Failed ones stay and are told.
+	function taken({ taken: count, failed }: Intake) {
 		setError('');
-		try {
-			const { taken, failed } = await store.intake(r);
-			setMessage(
-				failed.length
-					? t('sends.intakeMixed', {
-							taken: String(taken),
-							failed: String(failed.length),
-						})
-					: t('sends.intaken', { count: String(taken) })
-			);
-		} catch (e) {
-			setError(errorMessage(e));
-		} finally {
-			setBusy(null);
-		}
+		setMessage(
+			failed.length
+				? t('sends.intakeMixed', {
+						taken: String(count),
+						failed: String(failed.length),
+					})
+				: t('sends.intaken', { count: String(count) })
+		);
 	}
 
 	const sends = activeSends(store.sends, Date.now());
@@ -195,10 +188,11 @@ export default function SendsScreen() {
 						action={
 							<Button
 								variant="soft"
-								loading={busy === r.id}
-								disabled={!!busy}
-								onPress={() => void intake(r)}
-								testID={`intake-${r.id}`}
+								onPress={() => {
+									setMessage('');
+									setViewed(r);
+								}}
+								testID={`view-${r.id}`}
 							>
 								{t('sends.view')}
 							</Button>
@@ -207,6 +201,15 @@ export default function SendsScreen() {
 					/>
 				))}
 			</ScrollView>
+			{viewed && (
+				<SubmissionsSheet
+					key={viewed.id}
+					request={viewed}
+					title={label(viewed)}
+					onTaken={taken}
+					onClose={() => setViewed(null)}
+				/>
+			)}
 		</View>
 	);
 }

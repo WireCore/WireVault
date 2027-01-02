@@ -28,6 +28,8 @@ const sends = vi.hoisted(() => ({
 	owned: new Map(),
 	load: vi.fn(async () => {}),
 	intake: vi.fn(),
+	openSubmissions: vi.fn(),
+	submissionFile: vi.fn(),
 	discardSubmission: vi.fn(async () => {}),
 }));
 vi.mock('@wirevault/client/stores/sends', () => ({
@@ -85,6 +87,55 @@ test('intake reports what failed with its reason, keeps going, and offers to dis
 	expect(confirm).toHaveBeenCalled();
 	expect(sends.discardSubmission).toHaveBeenCalledWith('r1', 'bad');
 	expect(w.find('[data-testid="intake-failure"]').exists()).toBe(false);
+});
+
+test('a waiting submission can be read before it is taken in; the dialog closes after the last', async () => {
+	sends.requests = [{ ...REQUEST, pending: 2 }];
+	const submission = (id: string) => ({
+		id,
+		size: 60,
+		createdAt: '2026-12-15T10:00:00Z',
+	});
+	sends.openSubmissions.mockResolvedValue([
+		{ submission: submission('t'), text: 'Hallo <b>du</b>' },
+		{ submission: submission('f'), fileName: 'vertrag.pdf' },
+	]);
+	sends.intake.mockReset().mockResolvedValue({ taken: 1, failed: [] });
+	const w = mount(SendsView, {
+		attachTo: document.body,
+		global: {
+			stubs: { AppFrame: { template: '<div><slot /></div>' } },
+			plugins: [
+				createRouter({
+					history: createMemoryHistory(),
+					routes: [{ path: '/', name: 'home', component: SendsView }],
+				}),
+				createI18n({ legacy: false, locale: 'en', messages: { en } }),
+			],
+		},
+	});
+	const all = (id: string) => [
+		...document.querySelectorAll<HTMLElement>(`[data-testid=${id}]`),
+	];
+	await flushPromises();
+	await w.get('[data-testid="request-view"]').trigger('click');
+	await flushPromises();
+	expect(all('submission-text')[0].textContent).toBe('Hallo <b>du</b>');
+	expect(all('submission-file')[0].textContent).toBe('vertrag.pdf');
+	expect(sends.intake).not.toHaveBeenCalled();
+
+	all('submission-take')[0].click();
+	await flushPromises();
+	expect(sends.intake).toHaveBeenCalledWith(
+		expect.objectContaining({ id: 'r1' }),
+		't'
+	);
+	expect(all('submission')).toHaveLength(1);
+	all('submission-discard')[0].click();
+	await flushPromises();
+	expect(sends.discardSubmission).toHaveBeenLastCalledWith('r1', 'f');
+	expect(all('submission')).toHaveLength(0);
+	w.unmount();
 });
 
 test('without Sends and requests both start cards show; with data the rows say kind, date and views', async () => {

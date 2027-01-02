@@ -115,6 +115,22 @@ export async function shareAttachment(
 	}
 }
 
+/// Opens the share sheet with a file already opened in memory (one of a
+/// request's submissions), from the same folder and deleted the same way.
+export async function shareFile(name: string, data: Blob) {
+	clearShared();
+	const file = new File(folder(), safeName(name));
+	try {
+		file.create({ intermediates: true, overwrite: true });
+		await file.write(new Uint8Array(await data.arrayBuffer()));
+		await Sharing.shareAsync(file.uri, {
+			mimeType: data.type || 'application/octet-stream',
+		});
+	} finally {
+		clearShared();
+	}
+}
+
 /// The block stream `source` of attachment `objectId` opened in the core,
 /// each plain block handed to `write` in order (the client's `openStream`,
 /// without keeping the blocks). A stream cut anywhere fails at the end

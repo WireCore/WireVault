@@ -257,9 +257,39 @@ test('a request takes a text and a file from a stranger; the owner takes them in
 	await reloadSends();
 	await expect(a.getByTestId('request-row-label')).toHaveText('Marker-Label');
 	await expect(a.getByTestId('request-pending')).toHaveText('Take in 2');
+	// Read before anything is taken in: the text shown, the file downloaded.
+	await a.getByTestId('request-view').click();
+	await expect(a.getByTestId('submission-text')).toHaveText(
+		'Marker-Submitted-Text'
+	);
+	await expect(a.getByTestId('submission-file')).toHaveText(
+		'Marker-Upload.bin'
+	);
+	const early = a.waitForEvent('download');
+	await a.getByTestId('submission-download').click();
+	// eslint-disable-next-line security/detect-non-literal-fs-filename -- Playwright's download file
+	expect(readFileSync(await (await early).path()).equals(FILE)).toBe(true);
+	// The text alone, from the dialog; the file with the button of the row.
+	await a.getByTestId('submission-take').first().click();
+	await expect(a.getByTestId('submission')).toHaveCount(1);
+	await a.keyboard.press('Escape');
+	await expect(a.getByTestId('request-pending')).toHaveText('Take in 1');
+	const allItems = a.getByRole('link', { name: 'All items', exact: true });
+	const notes = row(a, 'Marker-Label');
+	await allItems.click();
+	await expect(notes).toHaveCount(1);
+	const textTitle = /Marker-Label, [^]*?\d:\d\d:\d\d/.exec(
+		(await notes.textContent()) ?? ''
+	)![0];
+	await notes.click();
+	await expect(a.getByTestId('item-detail')).toContainText(
+		'Marker-Submitted-Text'
+	);
+	await toSends();
 	await a.getByTestId('request-intake').click();
-	await expect(a.getByTestId('sends-notice')).toHaveText('Taken in: 2');
-	await expect(a.getByTestId('request-pending')).toHaveText('Take in 0');
+	await expect(a.getByTestId('sends-notice')).toHaveText('Taken in: 1');
+	// Used up and empty: the request is gone.
+	await expect(a.getByTestId('request-row')).toHaveCount(0);
 	// Acknowledged: the server holds no submission any more.
 	const db = await connect();
 	try {
@@ -271,8 +301,10 @@ test('a request takes a text and a file from a stranger; the owner takes them in
 		await db.end();
 	}
 
-	await a.getByRole('link', { name: 'All items', exact: true }).click();
-	await row(a, 'Marker-Upload.bin').click();
+	// Both carry the name of the request and their own time.
+	await allItems.click();
+	await expect(notes).toHaveCount(2);
+	await notes.filter({ hasNotText: textTitle }).click();
 	await expect(a.getByTestId('attachment-name')).toHaveText([
 		'Marker-Upload.bin',
 	]);
@@ -280,12 +312,4 @@ test('a request takes a text and a file from a stranger; the owner takes them in
 	await a.getByTestId('attachment-download').click();
 	// eslint-disable-next-line security/detect-non-literal-fs-filename -- Playwright's download file
 	expect(readFileSync(await (await download).path()).equals(FILE)).toBe(true);
-	await row(a, 'Submission').click();
-	await expect(a.getByTestId('item-detail')).toContainText(
-		'Marker-Submitted-Text'
-	);
-	// A second take-in finds nothing and makes nothing.
-	await toSends();
-	await a.getByTestId('request-intake').click();
-	await expect(a.getByTestId('sends-notice')).toHaveText('Taken in: 0');
 });

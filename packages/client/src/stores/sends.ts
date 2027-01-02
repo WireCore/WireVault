@@ -24,6 +24,7 @@ export type NewSend = {
 /// A submission's text goes into the note while it fits an item easily
 /// (fields take 65 536 characters); a longer one becomes an attachment.
 const NOTE_MAX_BYTES = 60_000;
+const TEXT_FILE = 'text.txt';
 const utf8 = new TextEncoder();
 
 /// What one intake did: the submissions taken in, and those that failed
@@ -31,6 +32,16 @@ const utf8 = new TextEncoder();
 export type Intake = {
 	taken: number;
 	failed: { id: string; createdAt: string; error: unknown }[];
+};
+
+/// A waiting submission opened for the owner before it is taken in: its
+/// text, or the name of its file (`submissionFile` loads that); `error` when
+/// it does not open.
+export type Waiting = {
+	submission: api.SubmissionDto;
+	text?: string;
+	fileName?: string;
+	error?: unknown;
 };
 
 /// The owner's own view of a Send (`title`) or request (`label`).
@@ -243,39 +254,115 @@ export const useSendsStore = defineStore('sends', () => {
 		requests.value = requests.value.filter((r) => r.id !== id);
 	}
 
-	/// Takes every waiting submission of `request` into its vault as a note
-	/// (a file as its attachment), then acknowledges it, which deletes it on
-	/// the server. A submission whose note already exists (the
-	/// acknowledgement failed before) is not made twice: the note in the
-	/// target vault carries the submission id.
-	async function intake(request: api.SendRequestDto): Promise<Intake> {
-		// The note needs a write key of the target vault; the request key
-		// does not depend on it.
-		if (!useItemsStore().vaultKey(request.vaultId))
-			throw new Error('VAULT_NOT_FOUND');
+	/// Runs `action` with the private key of `request`.
+	async function withRequestKey<T>(
+		request: api.SendRequestDto,
+		action: (requestKey: number) => Promise<T>
+	) {
 		const requestKey = await crypto.openSendRequestKey(
 			dataKey(),
 			request.privateKey,
 			request.id
 		);
+		try {
+			return await action(requestKey);
+		} finally {
+			release(requestKey);
+		}
+	}
+
+	/// The waiting submissions of `request`, oldest first, with their texts.
+	/// Nothing is taken in or deleted; a file is only named.
+	const openSubmissions = (request: api.SendRequestDto): Promise<Waiting[]> =>
+		withRequestKey(request, async (requestKey) => {
+			const opened: Waiting[] = [];
+			const list = await proven(() => api.listSubmissions(request.id));
+			for (const submission of list) {
+				try {
+					opened.push({
+						submission,
+						...(await peek(request, requestKey, submission)),
+					});
+				} catch (error) {
+					opened.push({ submission, error });
+				}
+			}
+			return opened;
+		});
+
+	async function peek(
+		request: api.SendRequestDto,
+		requestKey: number,
+		s: api.SubmissionDto
+	) {
+		const key = await crypto.unwrapSubmissionKey(
+			requestKey,
+			s.key,
+			request.id
+		);
+		let meta: api.SendMeta;
+		try {
+			meta = await api.openMeta(crypto, key, s.meta, request.id);
+		} finally {
+			release(key);
+		}
+		if (meta.kind === 'file') return { fileName: meta.name || 'file' };
+		// A text that intake makes an attachment is offered as that file.
+		if (s.size > sealedSize(NOTE_MAX_BYTES)) return { fileName: TEXT_FILE };
+		return { text: (await read(request, requestKey, s)).text };
+	}
+
+	/// The file of a waiting submission.
+	const submissionFile = (
+		request: api.SendRequestDto,
+		submission: api.SubmissionDto
+	) =>
+		withRequestKey(
+			request,
+			async (requestKey) =>
+				(await read(request, requestKey, submission)).file
+		);
+
+	/// Takes the waiting submissions of `request` (only `submissionId`, if
+	/// given) into its vault as notes (a file as its attachment), then
+	/// acknowledges them, which deletes them on the server. A submission
+	/// whose note already exists (the acknowledgement failed before) is not
+	/// made twice: the note in the target vault carries the submission id.
+	async function intake(
+		request: api.SendRequestDto,
+		submissionId?: string
+	): Promise<Intake> {
+		// The note needs a write key of the target vault; the request key
+		// does not depend on it.
+		if (!useItemsStore().vaultKey(request.vaultId))
+			throw new Error('VAULT_NOT_FOUND');
 		let taken = 0;
 		const failed: Intake['failed'] = [];
 		try {
-			const list = await proven(() => api.listSubmissions(request.id));
-			// One that fails (damaged, or too large to store) must not hold
-			// up the others: it is reported and stays on the server.
-			for (const s of list) {
-				try {
-					await takeOne(request, requestKey, s);
-					taken++;
-				} catch (error) {
-					failed.push({ id: s.id, createdAt: s.createdAt, error });
+			await withRequestKey(request, async (requestKey) => {
+				const list = await proven(() =>
+					api.listSubmissions(request.id)
+				);
+				// One that fails (damaged, or too large to store) must not
+				// hold up the others: it is reported and stays on the server.
+				for (const s of list) {
+					if (submissionId && s.id !== submissionId) continue;
+					try {
+						await takeOne(request, requestKey, s);
+						taken++;
+					} catch (error) {
+						failed.push({
+							id: s.id,
+							createdAt: s.createdAt,
+							error,
+						});
+					}
 				}
-			}
+			});
 		} finally {
-			release(requestKey);
 			dropPending(request.id, taken);
 		}
+		await dropFinished(request.id);
 		return { taken, failed };
 	}
 
@@ -287,25 +374,40 @@ export const useSendsStore = defineStore('sends', () => {
 		);
 	}
 
-	/// Deletes a submission that cannot be taken in, without a note.
+	/// Deletes a request that takes no more submissions and holds none. The
+	/// server is asked first: the loaded list may be older than the last
+	/// submission. If it fails, the request just stays in the list.
+	async function dropFinished(requestId: string) {
+		try {
+			const now = (await proven(api.listRequests)).find(
+				(r) => r.id === requestId
+			);
+			if (now && !now.pending && now.submissions >= now.maxSubmissions)
+				await deleteRequest(requestId);
+		} catch {
+			// The submissions are safe either way.
+		}
+	}
+
+	/// Deletes a submission without a note.
 	async function discardSubmission(requestId: string, submissionId: string) {
 		await proven(() => api.ackSubmission(requestId, submissionId));
 		dropPending(requestId, 1);
+		await dropFinished(requestId);
 	}
 
-	async function takeOne(
+	/// Opens the content of a submission: its text, or its file (also a text
+	/// too long for a note).
+	async function read(
 		request: api.SendRequestDto,
 		requestKey: number,
 		s: api.SubmissionDto
-	) {
-		const items = useItemsStore();
+	): Promise<{ text: string; file?: { data: Blob; name: string } }> {
 		const key = await crypto.unwrapSubmissionKey(
 			requestKey,
 			s.key,
 			request.id
 		);
-		let file: { data: Blob; name: string } | undefined;
-		let text = '';
 		try {
 			const meta = await api.openMeta(crypto, key, s.meta, request.id);
 			const response = await proven(() =>
@@ -320,36 +422,57 @@ export const useSendsStore = defineStore('sends', () => {
 				'send'
 			);
 			if (meta.kind === 'file')
-				file = {
-					data: new Blob(parts, {
-						type: safeMime(meta.type),
-					}),
-					name: meta.name || 'file',
+				return {
+					text: '',
+					file: {
+						data: new Blob(parts, { type: safeMime(meta.type) }),
+						name: meta.name || 'file',
+					},
 				};
-			else {
-				text = api.joinText(parts);
-				if (utf8.encode(text).length > NOTE_MAX_BYTES) {
-					file = {
-						data: new Blob([text], { type: 'text/plain' }),
-						name: 'text.txt',
-					};
-					text = '';
-				}
-			}
+			const text = api.joinText(parts);
+			if (utf8.encode(text).length <= NOTE_MAX_BYTES) return { text };
+			return {
+				text: '',
+				file: {
+					data: new Blob([text], { type: 'text/plain' }),
+					name: TEXT_FILE,
+				},
+			};
 		} finally {
 			release(key);
 		}
+	}
 
+	/// The name of the request, with the time where several submissions may
+	/// share it; without a name the file's, or "Submission" and the time.
+	function noteTitle(
+		request: api.SendRequestDto,
+		s: api.SubmissionDto,
+		fileName?: string
+	) {
+		const time = new Date(s.createdAt).toLocaleString();
+		const label = owned.value.get(request.id)?.label;
+		if (label)
+			return request.maxSubmissions > 1 ? `${label}, ${time}` : label;
+		return fileName && fileName !== TEXT_FILE
+			? fileName
+			: `${translate('send.intakeTitle')} ${time}`;
+	}
+
+	async function takeOne(
+		request: api.SendRequestDto,
+		requestKey: number,
+		s: api.SubmissionDto
+	) {
+		const items = useItemsStore();
+		const { text, file } = await read(request, requestKey, s);
 		let entry = [...items.items.values()].find(
 			(e) =>
 				e.vaultId === request.vaultId && e.item.sendSubmission === s.id
 		);
 		if (!entry) {
 			const draft = await items.create('note', request.vaultId);
-			draft.item.title =
-				file?.name && file.name !== 'text.txt'
-					? file.name
-					: `${translate('send.intakeTitle')} ${new Date(s.createdAt).toLocaleString()}`;
+			draft.item.title = noteTitle(request, s, file?.name);
 			draft.item.sendSubmission = s.id;
 			const notes = draft.item.sections
 				.flatMap((section) => section.fields)
@@ -375,6 +498,8 @@ export const useSendsStore = defineStore('sends', () => {
 		deleteSend,
 		createRequest,
 		deleteRequest,
+		openSubmissions,
+		submissionFile,
 		intake,
 		discardSubmission,
 	};

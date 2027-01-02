@@ -473,6 +473,14 @@ export const en: Record<keyof typeof de, string> = {
 	'sends.newRequest': 'New request',
 	'sends.requestsHint':
 		'A request lets someone without an account send you a text or a file. Each submission becomes a note in the vault you choose.',
+	'sends.take': 'Take in',
+	'sends.takeAll': 'Take in all',
+	'sends.openFile': 'Open or share the file',
+	'sends.opening': 'Opening…',
+	'sends.noneWaiting': 'Nothing is waiting here any more.',
+	'sends.discardTitle': 'Discard submission?',
+	'sends.discardText':
+		'The submission is deleted on the server without becoming a note. This cannot be undone.',
 	'sends.intaken': 'Taken in: {count}',
 	'sends.intakeMixed':
 		'Taken in: {taken}, failed: {failed}. The failed ones stay until you take them in or discard them.',

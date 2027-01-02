@@ -20,6 +20,7 @@
 	import LinkDialog from '../components/send/LinkDialog.vue';
 	import RequestDialog from '../components/send/RequestDialog.vue';
 	import SendDialog from '../components/send/SendDialog.vue';
+	import SubmissionsDialog from '../components/send/SubmissionsDialog.vue';
 	import { plainSize } from '../send/model';
 
 	// The own Sends and Reverse Send requests. A new link is shown once
@@ -36,6 +37,7 @@
 	const loaded = ref(false);
 	const sendOpen = ref(false);
 	const requestOpen = ref(false);
+	const viewed = ref<SendRequestDto | null>(null);
 	const link = ref('');
 	const linkDetails = ref<{ label: string; value: string }[]>([]);
 	const created = (
@@ -54,6 +56,8 @@
 		formatBytes(plainSize(sealed), locale.value);
 	const vaultName = (id: string) =>
 		items.vaults.find((v) => v.id === id)?.name ?? '–';
+	const requestName = (r: SendRequestDto) =>
+		sends.owned.get(r.id)?.label || vaultName(r.vaultId);
 
 	async function run(action: () => Promise<unknown>) {
 		if (busy.value) return;
@@ -145,14 +149,18 @@
 		if (!sure) return;
 		await run(async () => {
 			await sends.discardSubmission(requestId, submissionId);
-			failures.value.set(
-				requestId,
-				(failures.value.get(requestId) ?? []).filter(
-					(f) => f.id !== submissionId
-				)
-			);
+			forget(requestId, submissionId);
 		});
 	}
+
+	/// A submission that failed before is taken in or discarded now.
+	const forget = (requestId: string, submissionId: string) =>
+		failures.value.set(
+			requestId,
+			(failures.value.get(requestId) ?? []).filter(
+				(f) => f.id !== submissionId
+			)
+		);
 </script>
 
 <template>
@@ -320,10 +328,7 @@
 							:key="r.id"
 							data-testid="request-row"
 							:icon="Inbox"
-							:title="
-								sends.owned.get(r.id)?.label ||
-								vaultName(r.vaultId)
-							"
+							:title="requestName(r)"
 							title-testid="request-row-label"
 							:subtitle="
 								[
@@ -345,6 +350,15 @@
 							"
 						>
 							<Button
+								v-if="r.pending"
+								size="sm"
+								variant="outline"
+								data-testid="request-view"
+								:disabled="busy"
+								@click="viewed = r"
+								>{{ t('send.view') }}</Button
+							>
+							<Button
 								size="sm"
 								:variant="r.pending ? 'primary' : 'outline'"
 								data-testid="request-intake"
@@ -359,9 +373,7 @@
 								:icon="Trash2"
 								:label="
 									t('send.deleteFor', {
-										name:
-											sends.owned.get(r.id)?.label ||
-											vaultName(r.vaultId),
+										name: requestName(r),
 									})
 								"
 								data-testid="request-delete"
@@ -403,6 +415,12 @@
 
 		<SendDialog v-model:open="sendOpen" @created="created" />
 		<RequestDialog v-model:open="requestOpen" @created="created" />
+		<SubmissionsDialog
+			v-model:request="viewed"
+			:title="viewed ? requestName(viewed) : ''"
+			:reason="reason"
+			@settled="(id: string) => viewed && forget(viewed.id, id)"
+		/>
 		<LinkDialog v-model:link="link" :details="linkDetails" />
 	</AppFrame>
 </template>

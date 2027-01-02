@@ -4363,8 +4363,17 @@ Without a session (the recipient of a Send, the submitter of a request):
   to the request's vault). The acknowledgement comes only once the note (and
   its file) is on the server. A submission that fails (it does not open, or
   its file does not fit the vault owner's quota) is reported and stays; the
-  others are still taken in. The owner may discard a failed one: the client
+  others are still taken in. The owner may discard one: the client
   acknowledges it without a note, which deletes it.
+- **Name of the note:** the request's label, with the time of the submission
+  after it if `maxSubmissions` is above 1. Without a label the file's name, or
+  "Submission" and the time.
+- **A look before intake:** the client lists the submissions, opens the text of
+  each (up to the size that fits a note) and only names a file, which it loads
+  when asked. Nothing is acknowledged by that.
+- **A finished request goes:** after an intake or a discard the client loads the
+  requests again and deletes this one if `submissions` has reached
+  `maxSubmissions` and `pending` is 0.
 - **The owner's lists** show the title or label from `ownerMeta` (opened
   with the user data key), else the kind or the target vault. A Send's
   link is shown once only: its key is stored nowhere.

@@ -510,6 +510,14 @@ export const de = {
 	'sends.newRequest': 'Neue Anfrage',
 	'sends.requestsHint':
 		'Mit einer Anfrage kann dir jemand ohne Konto einen Text oder eine Datei schicken. Jede Einreichung wird eine Notiz im Tresor, den du wählst.',
+	'sends.take': 'Übernehmen',
+	'sends.takeAll': 'Alle übernehmen',
+	'sends.openFile': 'Datei öffnen oder teilen',
+	'sends.opening': 'Wird geöffnet…',
+	'sends.noneWaiting': 'Hier wartet nichts mehr.',
+	'sends.discardTitle': 'Einreichung verwerfen?',
+	'sends.discardText':
+		'Die Einreichung wird auf dem Server gelöscht, ohne dass daraus eine Notiz wird. Das lässt sich nicht rückgängig machen.',
 	'sends.intaken': 'Übernommen: {count}',
 	'sends.intakeMixed':
 		'Übernommen: {taken}, fehlgeschlagen: {failed}. Die fehlgeschlagenen bleiben, bis du sie übernimmst oder verwirfst.',

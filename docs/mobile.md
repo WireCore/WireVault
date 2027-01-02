@@ -284,9 +284,10 @@ goes to the clipboard marked as sensitive and is cleared after 30 seconds.
   "Kopieren" clears the clipboard after 30 seconds; "Link teilen" hands it
   to the system share sheet, and what the receiving app (or the sheet's own
   "Copy") does with it is outside the app.
-- **Requests** (M-Sends, "Anfragen"): listed; "Ansehen" takes the waiting
-  submissions into their vault as notes (the client's intake). New
-  requests, deleting Sends and requests and discarding a failed submission
+- **Requests** (M-Sends, "Anfragen"): listed; "Ansehen" opens the waiting
+  submissions in a sheet: a text is shown, a file goes to the share sheet
+  from the app's cache. Each is taken into the vault as a note (the client's
+  intake) or discarded there. New requests and deleting Sends and requests
   open the web app.
 - **Sharing an item** (M-Eintrag-teilen): only for who manages the vault.
   The recipient's key fingerprint is shown in full before the item key is
