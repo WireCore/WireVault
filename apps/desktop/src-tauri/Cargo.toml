@@ -53,7 +53,7 @@ zeroize = { version = "1.9.2", features = ["serde"] }
 # logind's lock and suspend signals (lockwatch.rs), over the zbus the keyring
 # already brings.
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = "5.19"
+zbus = "6.11"
 futures-util = { version = "0.3", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
