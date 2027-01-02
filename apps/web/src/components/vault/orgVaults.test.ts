@@ -163,8 +163,10 @@ const trashOffered = async () => {
 // The list's "more" menu: its entries, or a click on one.
 const menuValues = async () => {
 	await click('[data-testid=list-more]');
+	// The last one: a menu closed just before may still be fading out.
+	const menu = [...document.body.querySelectorAll('[role=menu]')].at(-1)!;
 	const values = [
-		...document.body.querySelectorAll<HTMLElement>('[role=menuitem]'),
+		...menu.querySelectorAll<HTMLElement>('[role=menuitem]'),
 	].map((e) => e.dataset.value);
 	q('[data-testid=list-more]')!.dispatchEvent(
 		new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })

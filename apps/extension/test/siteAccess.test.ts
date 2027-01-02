@@ -15,7 +15,7 @@ beforeEach(() => {
 const mounted = async (granted: boolean) => {
 	const contains = vi
 		.spyOn(fakeBrowser.permissions, 'contains')
-		.mockResolvedValue(granted);
+		.mockResolvedValue(granted as never);
 	const wrapper = mount(SiteAccess, { global: { plugins: [i18n] } });
 	await flushPromises();
 	expect(contains).toHaveBeenCalledWith(ALL);
@@ -33,6 +33,7 @@ test('without page access: the click asks the browser at once; granted hides it,
 	let answer: (yes: boolean) => void = () => {};
 	const request = vi
 		.spyOn(fakeBrowser.permissions, 'request')
+		// eslint-disable-next-line @typescript-eslint/no-misused-promises -- the browser's types name the callback form
 		.mockImplementation(() => new Promise((done) => (answer = done)));
 
 	// Declined.

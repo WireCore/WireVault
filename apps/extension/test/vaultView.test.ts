@@ -54,7 +54,7 @@ beforeEach(() => {
 	resetIdb();
 	vi.spyOn(fakeBrowser.tabs, 'query').mockResolvedValue([
 		{ url: 'https://bank.example/login' } as Browser.tabs.Tab,
-	]);
+	] as never);
 });
 
 test('items that arrive after the popup opened still put the current page first', async () => {

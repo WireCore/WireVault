@@ -98,8 +98,8 @@ test('"Mit Desktop-App entsperren" shows only when the paired app answers, and u
 	// then opens the vault from the unlocked state.
 	const sendMessage = vi
 		.spyOn(fakeBrowser.runtime, 'sendMessage')
-		.mockResolvedValueOnce({ error: 'DESKTOP_DENIED' })
-		.mockResolvedValueOnce({ ok: true });
+		.mockResolvedValueOnce({ error: 'DESKTOP_DENIED' } as never)
+		.mockResolvedValueOnce({ ok: true } as never);
 	await wrapper.find('[data-testid="unlock-desktop"]').trigger('click');
 	await flushPromises();
 	expect(wrapper.find('[data-testid="popup-error"]').text()).toBe(

@@ -126,7 +126,7 @@ test('a second start while a pairing runs (a double click, another popup) says t
 	});
 	vi.spyOn(fakeBrowser.runtime, 'sendMessage').mockResolvedValue({
 		error: 'DESKTOP_BUSY',
-	});
+	} as never);
 	const wrapper = mount(DesktopPairing, { global: { plugins: [i18n] } });
 	await flushPromises();
 	await wrapper.find('[data-testid="desktop-pair"]').trigger('click');

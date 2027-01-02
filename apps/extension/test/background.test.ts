@@ -230,6 +230,7 @@ test('a login with a one-time code: filling copies nothing, the copy after a fil
 		},
 	});
 	vi.spyOn(fakeBrowser.runtime, 'sendMessage').mockImplementation(
+		// eslint-disable-next-line @typescript-eslint/no-misused-promises -- the browser's types name the callback form
 		async (message: unknown) => void written.push(message)
 	);
 	expect(await send({ type: 'wirevault:fill', id: 'bank' })).toEqual({
