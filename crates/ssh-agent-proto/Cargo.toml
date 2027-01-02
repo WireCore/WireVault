@@ -1,6 +1,6 @@
 [package]
 name = "ssh-agent-proto"
-version = "0.1.0"
+version = "0.1.1"
 description = "The SSH agent protocol as WireVault's agents speak it: framing, requests, answers."
 license.workspace = true
 authors.workspace = true

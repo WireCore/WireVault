@@ -1281,7 +1281,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-ipc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "local-listen",
  "serde",
@@ -2906,7 +2906,7 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
 name = "local-listen"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "serde",
@@ -5021,7 +5021,7 @@ dependencies = [
 
 [[package]]
 name = "ssh-agent-proto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "tokio",
 ]
@@ -7100,7 +7100,7 @@ dependencies = [
 
 [[package]]
 name = "wirevault-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aho-corasick",
  "base64 0.23.1",
@@ -7130,7 +7130,7 @@ dependencies = [
 
 [[package]]
 name = "wirevault-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "argon2",
@@ -7173,7 +7173,7 @@ dependencies = [
 
 [[package]]
 name = "wirevault-core-native"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -7186,7 +7186,7 @@ dependencies = [
 
 [[package]]
 name = "wirevault-core-wasm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "getrandom 0.4.4",
  "js-sys",
@@ -7201,7 +7201,7 @@ dependencies = [
 
 [[package]]
 name = "wirevault-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "desktop-ipc",
@@ -7233,7 +7233,7 @@ dependencies = [
 
 [[package]]
 name = "wirevault-reference"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "wit-bindgen"

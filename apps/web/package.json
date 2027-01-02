@@ -1,6 +1,6 @@
 {
 	"name": "@wirevault/web",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"private": true,
 	"description": "Web app of the WireVault password manager. The core runs in a web worker.",
 	"type": "module",

@@ -6,6 +6,8 @@ All notable changes to WireVault are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2027-01-02
+
 ### Added
 
 - What someone sent to a request can be read before it is taken in, and taken in
@@ -17,6 +19,13 @@ All notable changes to WireVault are documented here. The format follows
   request takes several.
 - A request is deleted once all its submissions have arrived and were taken in or
   discarded.
+- Updated the dependencies of all parts; the server and the CLI are built with
+  Rust 1.101.
+
+### Fixed
+
+- CLI: a signal sent to `wirevault run` right after the command started is passed
+  on to it. Before, it could end `wirevault` and leave the command running.
 
 ## [0.1.0] - 2027-01-02
 

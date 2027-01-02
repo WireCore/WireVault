@@ -1,6 +1,6 @@
 {
 	"name": "@wirevault/client",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"private": true,
 	"description": "Client logic of WireVault (API, crypto worker, sync, stores), shared by the web app and the extension.",
 	"type": "module",
