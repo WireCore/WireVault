@@ -28,7 +28,7 @@ p521 = "0.14.1"
 pbkdf2 = "0.13"
 pem-rfc7468 = { version = "1", features = ["alloc"] }
 pkcs8 = { version = "0.11", features = ["encryption"] }
-quick-xml = "0.42"
+quick-xml = "0.43"
 rand_core = "0.10"
 regex = { version = "1.12", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
 rsa = "0.10"
