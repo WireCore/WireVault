@@ -151,10 +151,12 @@ mod tests {
     /// `crates/desktop-ipc/examples/client`, built by
     /// `cargo test -p wirevault-desktop -p desktop-ipc`.
     fn example() -> Option<PathBuf> {
-        // target/<profile>/deps/<this test> → target/<profile>/examples/client
+        // In target/<profile>/examples; how deep below the profile this test
+        // itself lies depends on the version of cargo.
         let exe = std::env::current_exe().ok()?;
-        let path = exe.parent()?.parent()?.join("examples").join("client");
-        path.exists().then_some(path)
+        exe.ancestors()
+            .map(|dir| dir.join("examples/client"))
+            .find(|path| path.exists())
     }
 
     async fn run(client: &Path, socket: &Path, args: &[&str]) -> (Output, Vec<Value>) {
